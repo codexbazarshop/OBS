@@ -67,31 +67,31 @@ jobs:
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           gradle :app:assembleRelease --no-daemon
-          cp app/build/outputs/apk/release/app-release.apk OBS-v.1.c.n.z.apk
+          cp app/build/outputs/apk/release/app-release.apk OBS-SMS.apk
 
       - name: Build Installable Debug APK
         if: steps.signing.outputs.mode != 'release'
         run: |
           gradle :app:assembleDebug --no-daemon
-          cp app/build/outputs/apk/debug/app-debug.apk OBS-v.1.c.n.z.apk
+          cp app/build/outputs/apk/debug/app-debug.apk OBS-SMS.apk
 
       - name: Upload APK Workflow Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: OBS-APK
-          path: OBS-v.1.c.n.z.apk
+          name: OBS-SMS-APK
+          path: OBS-SMS.apk
           retention-days: 30
 
       - name: Publish GitHub Release with APK
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || format('v.1.c.n.z-build-{0}', github.run_number) }}
-          name: OBS APK (${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || format('Build #{0}', github.run_number) }})
+          name: OBS-SMS APK (${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || format('Build #{0}', github.run_number) }})
           body: |
             Automated build of the **OBS** Android SMS Payment Gateway APK.
-            - Download **`OBS-v.1.c.n.z.apk`** from Assets below.
+            - Download **`OBS-SMS.apk`** from Assets below.
             - Tip: For Play Protect-clean signed releases, add `KEYSTORE_BASE64`, `STORE_PASSWORD`, and `KEY_PASSWORD` secrets (key alias `upload`) in **Settings -> Secrets and variables -> Actions**.
-          files: OBS-v.1.c.n.z.apk
+          files: OBS-SMS.apk
           draft: false
           prerelease: false
           make_latest: true
