@@ -26,6 +26,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.VolumeOff
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.CheckCircleOutline
 import androidx.compose.material.icons.rounded.HourglassTop
@@ -33,6 +35,7 @@ import androidx.compose.material.icons.rounded.MarkEmailRead
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -55,6 +58,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.data.model.CustomBgMediaType
 import com.example.data.model.TimeFilter
 import com.example.ui.components.CirclePlusButton
 import com.example.ui.components.ObsBrandEmblem
@@ -80,6 +84,9 @@ fun HomeScreen(
     onOpenRecordDetail: (Long) -> Unit,
     onRetryFailed: () -> Unit,
     onSyncUsedStatus: () -> Unit,
+    onToggleVideoSound: (Boolean) -> Unit,
+    onOpenUnclaimedHistory: () -> Unit,
+    onOpenUsedHistory: () -> Unit,
     onInjectSample: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -135,6 +142,30 @@ fun HomeScreen(
                     }
                 }
                 Spacer(modifier = Modifier.width(6.dp))
+                if (state.config.customBgType == CustomBgMediaType.VIDEO && state.config.customBgPath.isNotBlank()) {
+                    val soundOn = state.config.customBgVideoSoundEnabled && state.config.customBgVideoVolume > 0.01f
+                    IconButton(
+                        onClick = { onToggleVideoSound(!soundOn) },
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(CircleShape)
+                            .background(if (soundOn) obs.cyanBg else obs.cardBottom.copy(alpha = 0.85f))
+                            .border(
+                                width = 1.dp,
+                                color = if (soundOn) obs.cyanGlow.copy(alpha = 0.7f) else obs.borderSubtle,
+                                shape = CircleShape
+                            )
+                            .testTag("home_video_sound_toggle")
+                    ) {
+                        Icon(
+                            imageVector = if (soundOn) Icons.AutoMirrored.Rounded.VolumeUp else Icons.AutoMirrored.Rounded.VolumeOff,
+                            contentDescription = stringResource(R.string.cd_toggle_video_sound),
+                            tint = if (soundOn) obs.cyanGlow else obs.textMuted,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(6.dp))
+                }
                 OnlineStatusPillSwitch(
                     isOnline = state.config.isOnline,
                     onToggle = onToggleOnline,
@@ -175,9 +206,10 @@ fun HomeScreen(
                     BalanceAccentCard(
                         title = stringResource(R.string.card_unclaimed),
                         amount = state.todayUnclaimedAmount,
-                        subtitle = "${state.todayUnclaimedCount} pending",
+                        subtitle = "${state.todayUnclaimedCount} unclaimed",
                         accent = obs.pending,
                         icon = Icons.Rounded.HourglassTop,
+                        onClick = onOpenUnclaimedHistory,
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxWidth()
@@ -186,9 +218,10 @@ fun HomeScreen(
                     BalanceAccentCard(
                         title = stringResource(R.string.card_total_received),
                         amount = state.todayReceivedAmount,
-                        subtitle = "${state.todayClaimedCount} claimed",
+                        subtitle = "${state.todayClaimedCount} used",
                         accent = obs.cyanGlow,
                         icon = Icons.Rounded.CheckCircleOutline,
+                        onClick = onOpenUsedHistory,
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxWidth()
@@ -265,7 +298,7 @@ fun HomeScreen(
                         .testTag("home_daily_status_pill")
                 ) {
                     Text(
-                        text = "Claimed: ${FormatUtils.formatTakaCompact(state.filteredClaimedAmount)} · Pending: ${FormatUtils.formatTakaCompact(state.filteredPendingAmount)} · Resets 12:00 AM",
+                        text = "Used: ${FormatUtils.formatTakaCompact(state.filteredClaimedAmount)} · Unclaimed: ${FormatUtils.formatTakaCompact(state.filteredPendingAmount)} · Resets 12:00 AM",
                         style = MaterialTheme.typography.labelSmall.copy(
                             fontSize = 11.5.sp,
                             fontFeatureSettings = "tnum"
@@ -568,7 +601,7 @@ private fun TodaysSmsRingCard(
             }
 
             Text(
-                text = "$claimedCount used · $unclaimedCount open",
+                text = "$claimedCount used · $unclaimedCount unclaimed",
                 style = MaterialTheme.typography.labelSmall,
                 color = obs.textMuted,
                 maxLines = 1,
@@ -585,6 +618,7 @@ private fun BalanceAccentCard(
     subtitle: String,
     accent: Color,
     icon: androidx.compose.ui.graphics.vector.ImageVector,
+    onClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val obs = LocalObsColors.current
@@ -592,6 +626,7 @@ private fun BalanceAccentCard(
         cornerRadius = 18.dp,
         glowAccent = accent.copy(alpha = 0.72f),
         contentPadding = PaddingValues(horizontal = 13.dp, vertical = 10.dp),
+        onClick = onClick,
         modifier = modifier
     ) {
         Column(

@@ -44,10 +44,22 @@ object CustomMediaManager {
     private const val BG_PREFIX = "custom_bg_"
     private const val MAX_LOGO_SIZE_PX = 512
     private const val MAX_STATIC_BG_PX = 1920
-    private const val MAX_VIDEO_OR_GIF_BYTES = 45L * 1024L * 1024L // 45 MB safety limit
+    private const val MAX_GIF_BYTES = 120L * 1024L * 1024L // 120 MB safety limit for in-memory GIF decoding
+    private const val MIN_FREE_SPACE_HEADROOM_BYTES = 120L * 1024L * 1024L // Keep 120 MB free on device
 
     private fun mediaDir(context: Context): File =
         File(context.filesDir, MEDIA_DIR).apply { if (!exists()) mkdirs() }
+
+    fun isMediaSourceAvailable(context: Context, path: String): Boolean {
+        if (path.isBlank()) return false
+        if (path.startsWith("content://")) {
+            return runCatching {
+                context.contentResolver.openAssetFileDescriptor(Uri.parse(path), "r")?.use { true } ?: false
+            }.getOrDefault(false)
+        }
+        val f = File(path)
+        return f.exists() && f.length() > 0L
+    }
 
     suspend fun saveCustomLogo(context: Context, uri: Uri): SavedMediaResult = withContext(Dispatchers.IO) {
         runCatching {
@@ -128,13 +140,6 @@ object CustomMediaManager {
             val cr = context.contentResolver
             val mime = cr.getType(uri)?.lowercase(Locale.ROOT).orEmpty()
             val fileSize = queryFileSize(context, uri)
-            if (fileSize > MAX_VIDEO_OR_GIF_BYTES) {
-                return@withContext SavedMediaResult(
-                    success = false,
-                    message = "File is too large (max 45 MB for smooth background playback)"
-                )
-            }
-
             val isVideo = preferVideo || mime.startsWith("video/")
             val header = readHeaderBytes(context, uri, 32)
             val isGifHeader = isGifMagic(header)
@@ -142,30 +147,70 @@ object CustomMediaManager {
             val isGif = !isVideo && (mime == "image/gif" || isGifHeader || (mime == "image/webp" && isAnimatedWebp))
 
             val dir = mediaDir(context)
-            dir.listFiles { f -> f.name.startsWith(BG_PREFIX) }?.forEach { it.delete() }
+            val oldBgFiles = dir.listFiles { f -> f.name.startsWith(BG_PREFIX) }?.toList().orEmpty()
 
             when {
                 isVideo -> {
-                    val ext = when {
-                        mime.contains("webm") -> "webm"
-                        mime.contains("mkv") || mime.contains("matroska") -> "mkv"
-                        mime.contains("3gp") -> "3gp"
-                        else -> "mp4"
+                    val existingBytes = oldBgFiles.sumOf { it.length() }
+                    val usableAfterCleanup = dir.usableSpace + existingBytes
+                    val canSafelyCopy = fileSize <= 0L ||
+                        (fileSize + MIN_FREE_SPACE_HEADROOM_BYTES) < usableAfterCleanup
+
+                    if (canSafelyCopy) {
+                        oldBgFiles.forEach { it.delete() }
+                        val ext = when {
+                            mime.contains("webm") -> "webm"
+                            mime.contains("mkv") || mime.contains("matroska") -> "mkv"
+                            mime.contains("3gp") -> "3gp"
+                            mime.contains("quicktime") || mime.contains("mov") -> "mov"
+                            else -> "mp4"
+                        }
+                        val outFile = File(dir, "${BG_PREFIX}${System.currentTimeMillis()}.$ext")
+                        val copied = runCatching {
+                            copyStreamUnlimited(context, uri, outFile)
+                        }
+                        if (copied.isSuccess && outFile.exists() && outFile.length() > 0L) {
+                            return@withContext SavedMediaResult(
+                                success = true,
+                                path = outFile.absolutePath,
+                                type = CustomBgMediaType.VIDEO,
+                                message = "Full-length looping video background applied"
+                            )
+                        }
+                        outFile.delete()
                     }
-                    val outFile = File(dir, "${BG_PREFIX}${System.currentTimeMillis()}.$ext")
-                    copyStreamWithLimit(context, uri, outFile, MAX_VIDEO_OR_GIF_BYTES)
-                    SavedMediaResult(
-                        success = true,
-                        path = outFile.absolutePath,
-                        type = CustomBgMediaType.VIDEO,
-                        message = "Custom looping video background applied"
-                    )
+
+                    // Fallback for massive videos exceeding free internal storage: stream directly via persistable URI
+                    val persisted = runCatching {
+                        cr.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }.isSuccess
+                    if (persisted || isMediaSourceAvailable(context, uri.toString())) {
+                        oldBgFiles.forEach { it.delete() }
+                        SavedMediaResult(
+                            success = true,
+                            path = uri.toString(),
+                            type = CustomBgMediaType.VIDEO,
+                            message = "Full-length video background linked & looping"
+                        )
+                    } else {
+                        SavedMediaResult(
+                            success = false,
+                            message = "Not enough free storage to save this video"
+                        )
+                    }
                 }
 
                 isGif -> {
+                    if (fileSize > MAX_GIF_BYTES) {
+                        return@withContext SavedMediaResult(
+                            success = false,
+                            message = "GIF is too large (max 120 MB — use Video for long clips)"
+                        )
+                    }
+                    oldBgFiles.forEach { it.delete() }
                     val ext = if (mime == "image/webp" || isAnimatedWebp) "webp" else "gif"
                     val outFile = File(dir, "${BG_PREFIX}${System.currentTimeMillis()}.$ext")
-                    copyStreamWithLimit(context, uri, outFile, MAX_VIDEO_OR_GIF_BYTES)
+                    copyStreamWithLimit(context, uri, outFile, MAX_GIF_BYTES)
                     SavedMediaResult(
                         success = true,
                         path = outFile.absolutePath,
@@ -177,6 +222,7 @@ object CustomMediaManager {
                 else -> {
                     val bmp = decodeScaledBitmap(context, uri, MAX_STATIC_BG_PX)
                         ?: return@withContext SavedMediaResult(false, message = "Could not decode selected image")
+                    oldBgFiles.forEach { it.delete() }
                     val outFile = File(dir, "${BG_PREFIX}${System.currentTimeMillis()}.jpg")
                     FileOutputStream(outFile).use { fos ->
                         bmp.compress(Bitmap.CompressFormat.JPEG, 90, fos)
@@ -240,6 +286,22 @@ object CustomMediaManager {
         return false
     }
 
+    private fun copyStreamUnlimited(context: Context, uri: Uri, dest: File) {
+        val input = context.contentResolver.openInputStream(uri)
+            ?: error("Unable to open selected video")
+        val buffer = ByteArray(256 * 1024)
+        input.use { src ->
+            FileOutputStream(dest).use { dst ->
+                while (true) {
+                    val read = src.read(buffer)
+                    if (read <= 0) break
+                    dst.write(buffer, 0, read)
+                }
+                dst.flush()
+            }
+        }
+    }
+
     private fun copyStreamWithLimit(context: Context, uri: Uri, dest: File, maxBytes: Long) {
         val input = context.contentResolver.openInputStream(uri)
             ?: error("Unable to open selected file")
@@ -253,7 +315,7 @@ object CustomMediaManager {
                     total += read
                     if (total > maxBytes) {
                         dest.delete()
-                        error("File exceeds 45 MB limit")
+                        error("File exceeds limit")
                     }
                     dst.write(buffer, 0, read)
                 }

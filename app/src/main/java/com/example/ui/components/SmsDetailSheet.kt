@@ -182,7 +182,7 @@ fun SmsDetailBottomSheet(
                         val usedTime = record.usedAt?.let { " • ${FormatUtils.formatTimestamp(it)}" }.orEmpty()
                         "Used (Locked)$usedTime"
                     } else {
-                        "Unused (Claimable)"
+                        "Unclaimed (Ready to use)"
                     }
                 )
                 if (!record.syncMessage.isNullOrBlank()) {

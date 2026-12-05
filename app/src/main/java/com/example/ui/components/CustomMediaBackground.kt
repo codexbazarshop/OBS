@@ -7,7 +7,9 @@ import android.graphics.Movie
 import android.graphics.SurfaceTexture
 import android.graphics.drawable.AnimatedImageDrawable
 import android.graphics.drawable.Drawable
+import android.media.AudioAttributes
 import android.media.MediaPlayer
+import android.net.Uri
 import android.os.Build
 import android.os.SystemClock
 import android.view.Surface
@@ -27,6 +29,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
@@ -34,12 +37,14 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.data.model.CustomBgMediaType
 import com.example.ui.theme.ObsExtendedColors
+import com.example.util.CustomMediaManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -50,7 +55,8 @@ import java.io.File
  * Renders user-uploaded custom background media behind the entire OBS UI:
  * - IMAGE: hardware-scaled full-bleed center-cropped photo
  * - GIF: smooth animated GIF / animated WebP (ImageDecoder + AnimatedImageDrawable on API 28+, Movie fallback on API 24-27)
- * - VIDEO: silent, seamlessly looping, center-cropped TextureView + MediaPlayer paused cleanly in background
+ * - VIDEO: full-length unlimited seamlessly looping video with live audio/music playback,
+ *   real-time volume slider, speed control, pause/play, and strict immediate stop/mute when exiting the app.
  */
 @Composable
 fun CustomMediaBackgroundLayer(
@@ -60,15 +66,24 @@ fun CustomMediaBackgroundLayer(
     obs: ObsExtendedColors,
     modifier: Modifier = Modifier
 ) {
-    val fileExists = remember(path) { path.isNotBlank() && File(path).exists() }
-    if (!fileExists || type == CustomBgMediaType.NONE) return
+    val context = LocalContext.current
+    val sourceAvailable = remember(path) {
+        CustomMediaManager.isMediaSourceAvailable(context, path)
+    }
+    if (!sourceAvailable || type == CustomBgMediaType.NONE) return
 
     Box(modifier = modifier.fillMaxSize()) {
         key(path, type) {
             when (type) {
                 CustomBgMediaType.IMAGE -> StaticPhotoBackground(path = path)
                 CustomBgMediaType.GIF -> AnimatedGifBackground(path = path)
-                CustomBgMediaType.VIDEO -> LoopingVideoBackground(path = path)
+                CustomBgMediaType.VIDEO -> LoopingVideoBackground(
+                    path = path,
+                    soundEnabled = obs.customBgVideoSoundEnabled,
+                    volume = obs.customBgVideoVolume,
+                    speed = obs.customBgVideoSpeed,
+                    isUserPaused = obs.customBgVideoPaused
+                )
                 CustomBgMediaType.NONE -> Unit
             }
         }
@@ -96,7 +111,9 @@ private fun StaticPhotoBackground(path: String) {
     val bitmap by produceState<ImageBitmap?>(initialValue = null, key1 = path) {
         value = withContext(Dispatchers.IO) {
             runCatching {
-                val opts = BitmapFactory.Options().apply { inPreferredConfig = android.graphics.Bitmap.Config.ARGB_8888 }
+                val opts = BitmapFactory.Options().apply {
+                    inPreferredConfig = android.graphics.Bitmap.Config.ARGB_8888
+                }
                 BitmapFactory.decodeFile(path, opts)?.asImageBitmap()
             }.getOrNull()
         }
@@ -133,7 +150,7 @@ private fun AnimatedGifBackground(path: String) {
             val observer = LifecycleEventObserver { _, event ->
                 when (event) {
                     Lifecycle.Event.ON_RESUME -> anim?.start()
-                    Lifecycle.Event.ON_PAUSE -> anim?.stop()
+                    Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> anim?.stop()
                     else -> Unit
                 }
             }
@@ -200,20 +217,74 @@ private fun AnimatedGifBackground(path: String) {
 }
 
 @Composable
-private fun LoopingVideoBackground(path: String) {
+private fun LoopingVideoBackground(
+    path: String,
+    soundEnabled: Boolean,
+    volume: Float,
+    speed: Float,
+    isUserPaused: Boolean
+) {
     val lifecycleOwner = LocalLifecycleOwner.current
     var playerRef by remember(path) { mutableStateOf<MediaPlayer?>(null) }
     var surfaceRef by remember(path) { mutableStateOf<Surface?>(null) }
     var isPrepared by remember(path) { mutableStateOf(false) }
 
+    val latestSoundEnabled by rememberUpdatedState(soundEnabled)
+    val latestVolume by rememberUpdatedState(volume.coerceIn(0f, 1f))
+    val latestSpeed by rememberUpdatedState(speed.coerceIn(0.5f, 1.5f))
+    val latestUserPaused by rememberUpdatedState(isUserPaused)
+
+    // Smoothly update volume, mute, speed, and pause/play in real time WITHOUT restarting the video
+    LaunchedEffect(playerRef, isPrepared, soundEnabled, volume, speed, isUserPaused) {
+        val mp = playerRef ?: return@LaunchedEffect
+        if (!isPrepared) return@LaunchedEffect
+        val isForeground = lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+        val effectiveVol = if (isForeground && soundEnabled && !isUserPaused) volume.coerceIn(0f, 1f) else 0f
+        runCatching { mp.setVolume(effectiveVol, effectiveVol) }
+        runCatching {
+            val safeSpeed = speed.coerceIn(0.5f, 1.5f)
+            val currentParams = mp.playbackParams
+            if (kotlin.math.abs(currentParams.speed - safeSpeed) > 0.01f) {
+                mp.playbackParams = currentParams.setSpeed(safeSpeed)
+            }
+        }
+        runCatching {
+            if (!isForeground || isUserPaused) {
+                if (mp.isPlaying) mp.pause()
+            } else {
+                if (!mp.isPlaying) mp.start()
+            }
+        }
+    }
+
+    // Strict lifecycle guard: IMMEDIATELY silence & pause sound on background/exit/swipe-away
     DisposableEffect(lifecycleOwner, path) {
         val observer = LifecycleEventObserver { _, event ->
             val mp = playerRef ?: return@LifecycleEventObserver
-            if (!isPrepared) return@LifecycleEventObserver
             runCatching {
                 when (event) {
-                    Lifecycle.Event.ON_RESUME -> if (!mp.isPlaying) mp.start()
-                    Lifecycle.Event.ON_PAUSE -> if (mp.isPlaying) mp.pause()
+                    Lifecycle.Event.ON_RESUME -> {
+                        if (isPrepared) {
+                            val vol = if (latestSoundEnabled && !latestUserPaused) latestVolume else 0f
+                            mp.setVolume(vol, vol)
+                            if (!latestUserPaused && !mp.isPlaying) {
+                                mp.start()
+                            }
+                        }
+                    }
+                    Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> {
+                        mp.setVolume(0f, 0f)
+                        if (isPrepared && mp.isPlaying) {
+                            mp.pause()
+                        }
+                    }
+                    Lifecycle.Event.ON_DESTROY -> {
+                        mp.setVolume(0f, 0f)
+                        if (isPrepared) mp.stop()
+                        mp.release()
+                        playerRef = null
+                        isPrepared = false
+                    }
                     else -> Unit
                 }
             }
@@ -221,7 +292,8 @@ private fun LoopingVideoBackground(path: String) {
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
-            runCatching { playerRef?.stop() }
+            runCatching { playerRef?.setVolume(0f, 0f) }
+            runCatching { if (isPrepared) playerRef?.stop() }
             runCatching { playerRef?.release() }
             playerRef = null
             isPrepared = false
@@ -262,7 +334,17 @@ private fun LoopingVideoBackground(path: String) {
                             val surface = Surface(st)
                             surfaceRef = surface
                             val mp = MediaPlayer().apply {
-                                setDataSource(path)
+                                setAudioAttributes(
+                                    AudioAttributes.Builder()
+                                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                                        .build()
+                                )
+                                if (path.startsWith("content://")) {
+                                    setDataSource(ctx, Uri.parse(path))
+                                } else {
+                                    setDataSource(path)
+                                }
                                 setSurface(surface)
                                 isLooping = true
                                 setVolume(0f, 0f)
@@ -272,12 +354,36 @@ private fun LoopingVideoBackground(path: String) {
                                     videoH = vh
                                     applyCenterCrop(textureView.width, textureView.height)
                                 }
+                                // Backup loop guard for long videos on OEM codecs that ignore isLooping
+                                setOnCompletionListener { finishedPlayer ->
+                                    val isFg = lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+                                    if (isFg && !latestUserPaused) {
+                                        runCatching {
+                                            finishedPlayer.seekTo(0)
+                                            finishedPlayer.start()
+                                        }
+                                    }
+                                }
                                 setOnPreparedListener { readyPlayer ->
                                     isPrepared = true
                                     videoW = readyPlayer.videoWidth
                                     videoH = readyPlayer.videoHeight
                                     applyCenterCrop(textureView.width, textureView.height)
-                                    readyPlayer.start()
+
+                                    val isFg = lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+                                    val vol = if (isFg && latestSoundEnabled && !latestUserPaused) latestVolume else 0f
+                                    readyPlayer.setVolume(vol, vol)
+                                    runCatching {
+                                        if (kotlin.math.abs(latestSpeed - 1.0f) > 0.01f) {
+                                            readyPlayer.playbackParams = readyPlayer.playbackParams.setSpeed(latestSpeed)
+                                        }
+                                    }
+                                    if (isFg && !latestUserPaused) {
+                                        readyPlayer.start()
+                                    } else {
+                                        // Render frame 1 cleanly without playing audio in background or while paused
+                                        readyPlayer.seekTo(1)
+                                    }
                                 }
                                 setOnErrorListener { _, _, _ -> true }
                                 prepareAsync()
@@ -291,7 +397,8 @@ private fun LoopingVideoBackground(path: String) {
                     }
 
                     override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
-                        runCatching { playerRef?.stop() }
+                        runCatching { playerRef?.setVolume(0f, 0f) }
+                        runCatching { if (isPrepared) playerRef?.stop() }
                         runCatching { playerRef?.release() }
                         playerRef = null
                         isPrepared = false

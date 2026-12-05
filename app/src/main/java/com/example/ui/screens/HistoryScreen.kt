@@ -22,6 +22,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SimCardDownload
@@ -63,9 +64,12 @@ import com.example.ui.components.DeviceSmsThreadDetailView
 import com.example.ui.components.ObsBrandEmblem
 import com.example.ui.components.ObsGlassCard
 import com.example.ui.components.PaymentSmsRowCard
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import com.example.ui.theme.LocalObsColors
 import com.example.ui.viewmodel.ObsUiState
 import com.example.ui.viewmodel.isMoneyPaymentRecord
+import com.example.util.FormatUtils
 
 @Composable
 fun HistoryScreen(
@@ -82,10 +86,12 @@ fun HistoryScreen(
     onScanSimInbox: () -> Unit,
     onOpenRecordDetail: (Long) -> Unit,
     onDeleteRecord: (Long) -> Unit,
+    onClearUsedRecords: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val obs = LocalObsColors.current
     var pendingDelete by remember { mutableStateOf<PaymentSmsEntity?>(null) }
+    var showClearUsedConfirm by remember { mutableStateOf(false) }
     var openThreadKey by rememberSaveable { mutableStateOf<String?>(null) }
 
     // Automatically load device SIM SMS threads when user visits SMS tab (or once permission is granted)
@@ -115,9 +121,14 @@ fun HistoryScreen(
     }
 
     val isSmsTab = state.historyFilter == HistoryFilter.SMS
-    val moneyPaymentsCount = remember(state.allPayments) {
-        state.allPayments.count { it.isMoneyPaymentRecord() }
+    val moneyPayments = remember(state.allPayments) {
+        state.allPayments.filter { it.isMoneyPaymentRecord() }
     }
+    val moneyPaymentsCount = moneyPayments.size
+    val unclaimedPayments = remember(moneyPayments) { moneyPayments.filter { !it.isUsed } }
+    val usedPayments = remember(moneyPayments) { moneyPayments.filter { it.isUsed } }
+    val unclaimedTotal = remember(unclaimedPayments) { unclaimedPayments.sumOf { it.amount } }
+    val usedTotal = remember(usedPayments) { usedPayments.sumOf { it.amount } }
 
     Column(
         modifier = modifier
@@ -299,7 +310,82 @@ fun HistoryScreen(
             }
         }
 
-        Spacer(modifier = Modifier.height(12.dp))
+        Spacer(modifier = Modifier.height(10.dp))
+
+        if (!isSmsTab && moneyPaymentsCount > 0) {
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = obs.cardTop.copy(alpha = 0.72f),
+                border = BorderStroke(0.85.dp, obs.borderSubtle.copy(alpha = 0.8f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("history_claim_summary_strip")
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 7.dp)
+                ) {
+                    Text(
+                        text = "${unclaimedPayments.size} Unclaimed (${FormatUtils.formatTakaCompact(unclaimedTotal)})",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontWeight = FontWeight.SemiBold,
+                            fontFeatureSettings = "tnum"
+                        ),
+                        color = obs.pending,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "•",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = obs.textMuted
+                    )
+                    Text(
+                        text = "${usedPayments.size} Used (${FormatUtils.formatTakaCompact(usedTotal)})",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontWeight = FontWeight.SemiBold,
+                            fontFeatureSettings = "tnum"
+                        ),
+                        color = obs.success,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (usedPayments.isNotEmpty()) {
+                        Surface(
+                            onClick = { showClearUsedConfirm = true },
+                            shape = RoundedCornerShape(12.dp),
+                            color = obs.dangerBg.copy(alpha = 0.75f),
+                            border = BorderStroke(0.75.dp, obs.dangerCoral.copy(alpha = 0.45f)),
+                            modifier = Modifier.testTag("history_clear_used_btn")
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.DeleteSweep,
+                                    contentDescription = stringResource(R.string.action_clear_used),
+                                    tint = obs.dangerCoral,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                                Spacer(modifier = Modifier.width(3.dp))
+                                Text(
+                                    text = stringResource(R.string.action_clear_used),
+                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
+                                    color = obs.dangerCoral,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.height(10.dp))
+        }
 
         if (isSmsTab) {
             DeviceSmsInboxList(
@@ -391,13 +477,26 @@ fun HistoryScreen(
     pendingDelete?.let { record ->
         ConfirmActionDialog(
             title = stringResource(R.string.confirm_delete_title),
-            body = "Delete ${record.provider.displayName} (${record.trxId}) permanently from local history?",
+            body = "Delete ${record.provider.displayName} (${record.trxId}) from OBS History? It won't auto-detect again, and your phone SIM SMS stays safe.",
             confirmLabel = stringResource(R.string.action_delete),
             onDismiss = { pendingDelete = null },
             onConfirm = {
                 val id = record.id
                 pendingDelete = null
                 onDeleteRecord(id)
+            }
+        )
+    }
+
+    if (showClearUsedConfirm) {
+        ConfirmActionDialog(
+            title = stringResource(R.string.confirm_clear_used_title),
+            body = stringResource(R.string.confirm_clear_used_body),
+            confirmLabel = stringResource(R.string.action_clear_used),
+            onDismiss = { showClearUsedConfirm = false },
+            onConfirm = {
+                showClearUsedConfirm = false
+                onClearUsedRecords()
             }
         )
     }

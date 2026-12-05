@@ -16,12 +16,19 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.VolumeDown
+import androidx.compose.material.icons.automirrored.rounded.VolumeOff
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.AddPhotoAlternate
 import androidx.compose.material.icons.rounded.AddToHomeScreen
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Movie
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
@@ -41,26 +48,39 @@ import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.model.CustomBgMediaType
 import com.example.ui.theme.LocalObsColors
+import kotlin.math.abs
 import kotlin.math.roundToInt
+
+private val VIDEO_SPEED_OPTIONS = listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f)
 
 /**
  * Settings sub-panel for uploading a custom background Photo, animated GIF/WebP,
- * or muted looping Video via the zero-permission Android Photo Picker.
+ * or unlimited full-length looping Video with live sound/music volume, mute/unmute,
+ * play/pause, playback speed, and dim overlay controls.
  */
 @Composable
 fun CustomBackgroundMediaPanel(
     activeType: CustomBgMediaType,
     hasActiveFile: Boolean,
     dimAlpha: Float,
+    videoSoundEnabled: Boolean,
+    videoVolume: Float,
+    videoSpeed: Float,
+    videoPaused: Boolean,
     isBusy: Boolean,
     onPickImageOrGif: () -> Unit,
     onPickVideo: () -> Unit,
     onDimChange: (Float) -> Unit,
+    onToggleVideoSound: (Boolean) -> Unit,
+    onVideoVolumeChange: (Float) -> Unit,
+    onVideoSpeedChange: (Float) -> Unit,
+    onToggleVideoPaused: (Boolean) -> Unit,
     onClearCustomBg: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val obs = LocalObsColors.current
     val isActive = hasActiveFile && activeType != CustomBgMediaType.NONE
+    val isVideoActive = isActive && activeType == CustomBgMediaType.VIDEO
 
     Surface(
         shape = RoundedCornerShape(15.dp),
@@ -166,15 +186,14 @@ fun CustomBackgroundMediaPanel(
                     }
                 }
 
-                val vidActive = isActive && activeType == CustomBgMediaType.VIDEO
                 Surface(
                     onClick = onPickVideo,
                     enabled = !isBusy,
                     shape = RoundedCornerShape(12.dp),
-                    color = if (vidActive) obs.cyanBg else obs.cardBottom.copy(alpha = 0.88f),
+                    color = if (isVideoActive) obs.cyanBg else obs.cardBottom.copy(alpha = 0.88f),
                     border = BorderStroke(
-                        width = if (vidActive) 1.3.dp else 0.9.dp,
-                        color = if (vidActive) obs.cyanGlow else obs.borderSubtle
+                        width = if (isVideoActive) 1.3.dp else 0.9.dp,
+                        color = if (isVideoActive) obs.cyanGlow else obs.borderSubtle
                     ),
                     modifier = Modifier
                         .weight(1f)
@@ -189,14 +208,14 @@ fun CustomBackgroundMediaPanel(
                         Icon(
                             imageVector = Icons.Rounded.Movie,
                             contentDescription = null,
-                            tint = if (vidActive) obs.cyanGlow else obs.cyanSoft,
+                            tint = if (isVideoActive) obs.cyanGlow else obs.cyanSoft,
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = if (vidActive) "Video Active" else stringResource(R.string.action_upload_video),
+                            text = if (isVideoActive) "Change Video" else stringResource(R.string.action_upload_video),
                             style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                            color = if (vidActive) obs.cyanGlow else obs.textPrimary,
+                            color = if (isVideoActive) obs.cyanGlow else obs.textPrimary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -234,6 +253,209 @@ fun CustomBackgroundMediaPanel(
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("settings_bg_dim_slider")
+                )
+            }
+
+            // Full Video Audio, Volume Slider, Play/Pause, & Speed Controls
+            if (isVideoActive) {
+                HorizontalDivider(
+                    color = obs.borderMuted.copy(alpha = 0.65f),
+                    modifier = Modifier.padding(vertical = 6.dp)
+                )
+
+                val effectiveVolume = if (videoSoundEnabled) videoVolume.coerceIn(0f, 1f) else 0f
+                val volumeIcon = when {
+                    !videoSoundEnabled || effectiveVolume <= 0.01f -> Icons.AutoMirrored.Rounded.VolumeOff
+                    effectiveVolume < 0.5f -> Icons.AutoMirrored.Rounded.VolumeDown
+                    else -> Icons.AutoMirrored.Rounded.VolumeUp
+                }
+
+                // Quick Sound ON/OFF + Play/Pause pills
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Surface(
+                        onClick = { onToggleVideoSound(!videoSoundEnabled) },
+                        shape = RoundedCornerShape(11.dp),
+                        color = if (videoSoundEnabled) obs.successBg.copy(alpha = 0.85f) else obs.cardBottom,
+                        border = BorderStroke(
+                            width = 1.dp,
+                            color = if (videoSoundEnabled) obs.success.copy(alpha = 0.65f) else obs.borderSubtle
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(38.dp)
+                            .testTag("settings_video_sound_toggle")
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center,
+                            modifier = Modifier.padding(horizontal = 8.dp)
+                        ) {
+                            Icon(
+                                imageVector = volumeIcon,
+                                contentDescription = stringResource(R.string.cd_toggle_video_sound),
+                                tint = if (videoSoundEnabled) obs.success else obs.textMuted,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = stringResource(
+                                    if (videoSoundEnabled) R.string.video_sound_on else R.string.video_sound_muted
+                                ),
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = if (videoSoundEnabled) obs.success else obs.textSecondary,
+                                maxLines = 1
+                            )
+                        }
+                    }
+
+                    Surface(
+                        onClick = { onToggleVideoPaused(!videoPaused) },
+                        shape = RoundedCornerShape(11.dp),
+                        color = if (!videoPaused) obs.cyanBg else obs.cardBottom,
+                        border = BorderStroke(
+                            width = 1.dp,
+                            color = if (!videoPaused) obs.cyanGlow.copy(alpha = 0.60f) else obs.borderSubtle
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(38.dp)
+                            .testTag("settings_video_pause_toggle")
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center,
+                            modifier = Modifier.padding(horizontal = 8.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (videoPaused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause,
+                                contentDescription = null,
+                                tint = if (!videoPaused) obs.cyanGlow else obs.textSecondary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(5.dp))
+                            Text(
+                                text = stringResource(
+                                    if (videoPaused) R.string.video_state_paused else R.string.video_state_playing
+                                ),
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = if (!videoPaused) obs.cyanGlow else obs.textSecondary,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                // Live Sound Volume Slider (0% - 100%)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = volumeIcon,
+                            contentDescription = null,
+                            tint = if (videoSoundEnabled) obs.cyanSoft else obs.textMuted,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Spacer(modifier = Modifier.width(5.dp))
+                        Text(
+                            text = stringResource(R.string.settings_video_volume_label),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = obs.textSecondary
+                        )
+                    }
+                    Text(
+                        text = if (videoSoundEnabled) "${(videoVolume * 100f).roundToInt()}%" else "Muted",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                        color = if (videoSoundEnabled) obs.cyanGlow else obs.textMuted
+                    )
+                }
+                Slider(
+                    value = effectiveVolume,
+                    onValueChange = { newVol ->
+                        if (newVol <= 0.01f) {
+                            onVideoVolumeChange(0f)
+                            onToggleVideoSound(false)
+                        } else {
+                            onVideoVolumeChange(newVol)
+                        }
+                    },
+                    valueRange = 0f..1f,
+                    colors = SliderDefaults.colors(
+                        thumbColor = if (videoSoundEnabled) obs.success else obs.textMuted,
+                        activeTrackColor = if (videoSoundEnabled) obs.success else obs.textMuted,
+                        inactiveTrackColor = obs.borderSubtle
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("settings_video_volume_slider")
+                )
+
+                // Bonus: Playback Speed chips (0.5x .. 1.5x)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Speed,
+                        contentDescription = null,
+                        tint = obs.textMuted,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Spacer(modifier = Modifier.width(5.dp))
+                    Text(
+                        text = stringResource(R.string.settings_video_speed_label),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = obs.textSecondary
+                    )
+                }
+                Spacer(modifier = Modifier.height(6.dp))
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    VIDEO_SPEED_OPTIONS.forEach { spd ->
+                        val activeSpd = abs(videoSpeed - spd) < 0.02f
+                        val label = if (spd == 1.0f) "1x" else "${spd}x"
+                        Surface(
+                            onClick = { onVideoSpeedChange(spd) },
+                            shape = RoundedCornerShape(9.dp),
+                            color = if (activeSpd) obs.cyanBg else obs.cardBottom.copy(alpha = 0.85f),
+                            border = BorderStroke(
+                                width = if (activeSpd) 1.15.dp else 0.75.dp,
+                                color = if (activeSpd) obs.cyanGlow else obs.borderMuted
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(30.dp)
+                                .testTag("settings_video_speed_${label.replace(".", "_")}")
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontSize = 10.5.sp,
+                                        fontWeight = if (activeSpd) FontWeight.Bold else FontWeight.Medium
+                                    ),
+                                    color = if (activeSpd) obs.cyanGlow else obs.textSecondary,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(7.dp))
+                Text(
+                    text = stringResource(R.string.settings_video_autostop_note),
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
+                    color = obs.textMuted
                 )
             }
         }

@@ -30,6 +30,10 @@ data class ObsExtendedColors(
     val customBgPath: String = "",
     val customBgType: CustomBgMediaType = CustomBgMediaType.NONE,
     val customBgDim: Float = 0.56f,
+    val customBgVideoSoundEnabled: Boolean = true,
+    val customBgVideoVolume: Float = 0.75f,
+    val customBgVideoSpeed: Float = 1.0f,
+    val customBgVideoPaused: Boolean = false,
     // Multi-color accent gradient stops (1..8 colors)
     val accentStops: List<Color> = listOf(ObsGradientBlue, ObsGradientCyan),
     // Backdrop & animated network
@@ -390,7 +394,11 @@ fun ObsTheme(
         customLogoPath = config.customLogoPath,
         customBgPath = config.customBgPath,
         customBgType = config.customBgType,
-        customBgDim = config.customBgDim
+        customBgDim = config.customBgDim,
+        customBgVideoSoundEnabled = config.customBgVideoSoundEnabled,
+        customBgVideoVolume = config.customBgVideoVolume,
+        customBgVideoSpeed = config.customBgVideoSpeed,
+        customBgVideoPaused = config.customBgVideoPaused
     )
     val colorScheme = if (obs.isLightTheme) {
         lightColorScheme(

@@ -137,8 +137,8 @@ enum class HistoryFilter(val label: String) {
     BKASH("bKash"),
     NAGAD("Nagad"),
     ROCKET("Rocket"),
-    UNUSED("Unused TrxID"),
-    USED("Used TrxID"),
+    UNUSED("Unclaimed"),
+    USED("Used"),
     SIM_SMS("SIM Paid")
 }
 
@@ -153,6 +153,7 @@ data class GatewayConfig(
     val enableAllSms: Boolean = true,
     val isOnline: Boolean = true,
     val autoForward: Boolean = true,
+    val autoDetectSimPayments: Boolean = true,
     val autoSyncUsedStatus: Boolean = true,
     val duplicateTrxLock: Boolean = true,
     val isConfigured: Boolean = false,
@@ -165,7 +166,11 @@ data class GatewayConfig(
     val customLogoPath: String = "",
     val customBgPath: String = "",
     val customBgType: CustomBgMediaType = CustomBgMediaType.NONE,
-    val customBgDim: Float = 0.56f
+    val customBgDim: Float = 0.56f,
+    val customBgVideoSoundEnabled: Boolean = true,
+    val customBgVideoVolume: Float = 0.75f,
+    val customBgVideoSpeed: Float = 1.0f,
+    val customBgVideoPaused: Boolean = false
 ) {
     fun isProviderEnabled(provider: PaymentProvider): Boolean = when (provider) {
         PaymentProvider.BKASH -> enableBkash || enableAllSms

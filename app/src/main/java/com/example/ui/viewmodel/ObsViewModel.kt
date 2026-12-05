@@ -36,6 +36,11 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
+data class SnackbarEvent(
+    val message: String,
+    val undoDeletedRecord: PaymentSmsEntity? = null
+)
+
 data class ObsUiState(
     val isLoaded: Boolean = false,
     val config: GatewayConfig = GatewayConfig(),
@@ -81,6 +86,7 @@ data class ObsUiState(
     val isScanningInbox: Boolean = false,
     val isSyncingClaims: Boolean = false,
     val lastClaimSyncAt: Long? = null,
+    val dismissedSmsCount: Int = 0,
     val selectedDetailRecord: PaymentSmsEntity? = null
 )
 
@@ -142,8 +148,8 @@ class ObsViewModel(
     private val selectedDetailId = MutableStateFlow<Long?>(null)
     private val deviceSmsState = MutableStateFlow(DeviceSmsState())
 
-    private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 12)
-    val messages: SharedFlow<String> = _messages.asSharedFlow()
+    private val _snackbarEvents = MutableSharedFlow<SnackbarEvent>(extraBufferCapacity = 12)
+    val snackbarEvents: SharedFlow<SnackbarEvent> = _snackbarEvents.asSharedFlow()
 
     private val filterInputsFlow = combine(
         selectedTimeFilter,
@@ -267,6 +273,8 @@ class ObsViewModel(
             isLoadingDeviceSms = sms.isLoading,
             hasLoadedDeviceSms = sms.hasLoaded
         )
+    }.combine(repository.dismissedCountFlow) { state, dismissedCount ->
+        state.copy(dismissedSmsCount = dismissedCount)
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000),
@@ -280,6 +288,41 @@ class ObsViewModel(
     init {
         startMidnightResetWatcher()
         startClaimStatusSyncWatcher()
+        startAutoDetectSimPaymentWatcher()
+    }
+
+    /**
+     * Dual-layer safety net alongside SmsPaymentReceiver: automatically scans the newest
+     * SIM card inbox messages so bKash / Nagad / Rocket / Bank payments are ALWAYS captured
+     * into Home & History (and forwarded if arrived in the last 30 min), even on OEMs that
+     * delay or throttle SMS_RECEIVED broadcasts.
+     */
+    private fun startAutoDetectSimPaymentWatcher() {
+        viewModelScope.launch {
+            delay(1_200L)
+            while (isActive) {
+                if (repository.hasReadSmsPermission() && !isScanningInbox.value) {
+                    val cfg = repository.getConfigSnapshot()
+                    if (cfg.autoDetectSimPayments) {
+                        val summary = runCatching {
+                            repository.scanSimInboxDetailed(limit = 35, autoForwardRecentMinutes = 30L)
+                        }.getOrNull()
+                        if (summary != null && summary.importedCount > 0) {
+                            val label = summary.providersFound.joinToString(", ") { it.displayName }
+                            val fwdNote = if (summary.forwardedCount > 0) " • ${summary.forwardedCount} synced" else ""
+                            emitMessage("Auto-detected ${summary.importedCount} unclaimed ($label)$fwdNote")
+                            if (cfg.isConfigured && cfg.isOnline && cfg.autoSyncUsedStatus) {
+                                syncUsedStatusNow(silent = true)
+                            }
+                            if (deviceSmsState.value.hasLoaded) {
+                                refreshDeviceSmsInbox()
+                            }
+                        }
+                    }
+                }
+                delay(12_000L)
+            }
+        }
     }
 
     private fun startMidnightResetWatcher() {
@@ -374,12 +417,16 @@ class ObsViewModel(
     fun applyCustomBackgroundMedia(path: String, type: CustomBgMediaType) {
         viewModelScope.launch {
             repository.setCustomBackgroundMedia(path, type)
+            if (type == CustomBgMediaType.VIDEO) {
+                repository.setCustomBgVideoPaused(false)
+            }
         }
     }
 
     fun clearCustomBackgroundMedia() {
         viewModelScope.launch {
             repository.setCustomBackgroundMedia("", CustomBgMediaType.NONE)
+            repository.setCustomBgVideoPaused(false)
             emitMessage("Restored built-in background animation")
         }
     }
@@ -387,6 +434,78 @@ class ObsViewModel(
     fun setCustomBgDim(dim: Float) {
         viewModelScope.launch {
             repository.setCustomBgDim(dim)
+        }
+    }
+
+    fun setCustomBgVideoSoundEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            repository.setCustomBgVideoSoundEnabled(enabled)
+            emitMessage(if (enabled) "Background video sound ON" else "Background video muted")
+        }
+    }
+
+    fun setCustomBgVideoVolume(volume: Float) {
+        viewModelScope.launch {
+            repository.setCustomBgVideoVolume(volume)
+        }
+    }
+
+    fun setCustomBgVideoSpeed(speed: Float) {
+        viewModelScope.launch {
+            repository.setCustomBgVideoSpeed(speed)
+            emitMessage("Video speed: ${speed}x")
+        }
+    }
+
+    fun setCustomBgVideoPaused(paused: Boolean) {
+        viewModelScope.launch {
+            repository.setCustomBgVideoPaused(paused)
+        }
+    }
+
+    fun setAutoDetectSimPayments(enabled: Boolean) {
+        viewModelScope.launch {
+            repository.setAutoDetectSimPayments(enabled)
+            emitMessage(
+                if (enabled) "Auto-Detect bKash/Nagad/Rocket ON"
+                else "Auto-Detect SIM Payments paused"
+            )
+            if (enabled) {
+                autoDetectFromSimInbox(silent = true, limit = 60, forwardRecentMinutes = 30L)
+            }
+        }
+    }
+
+    fun autoDetectFromSimInbox(
+        silent: Boolean = true,
+        limit: Int = 50,
+        forwardRecentMinutes: Long = 30L
+    ) {
+        if (!repository.hasReadSmsPermission() || isScanningInbox.value) return
+        viewModelScope.launch {
+            val cfg = repository.getConfigSnapshot()
+            if (silent && !cfg.autoDetectSimPayments) return@launch
+            isScanningInbox.value = true
+            try {
+                val summary = runCatching {
+                    repository.scanSimInboxDetailed(
+                        limit = limit,
+                        autoForwardRecentMinutes = forwardRecentMinutes
+                    )
+                }.getOrNull()
+                if (summary != null && summary.importedCount > 0) {
+                    val label = summary.providersFound.joinToString(", ") { it.displayName }
+                    val fwdNote = if (summary.forwardedCount > 0) " • ${summary.forwardedCount} synced" else ""
+                    emitMessage("Auto-detected ${summary.importedCount} unclaimed ($label)$fwdNote")
+                    if (cfg.isConfigured && cfg.isOnline && cfg.autoSyncUsedStatus) {
+                        syncUsedStatusNow(silent = true)
+                    }
+                } else if (!silent) {
+                    emitMessage("No new payment SMS found in SIM inbox")
+                }
+            } finally {
+                isScanningInbox.value = false
+            }
         }
     }
 
@@ -657,12 +776,18 @@ class ObsViewModel(
         viewModelScope.launch {
             if (isScanningInbox.value) return@launch
             isScanningInbox.value = true
-            val count = repository.scanSimInbox()
+            val summary = runCatching {
+                repository.scanSimInboxDetailed(limit = 150, autoForwardRecentMinutes = 30L)
+            }.getOrNull()
             isScanningInbox.value = false
-            emitMessage(
-                if (count > 0) "Imported $count payment SMS from SIM inbox"
-                else "No new payment SMS found in SIM inbox"
-            )
+            if (summary != null && summary.importedCount > 0) {
+                val label = summary.providersFound.joinToString(", ") { it.displayName }
+                val fwdNote = if (summary.forwardedCount > 0) " • ${summary.forwardedCount} synced" else ""
+                emitMessage("Imported ${summary.importedCount} unclaimed ($label)$fwdNote")
+                syncUsedStatusNow(silent = true)
+            } else {
+                emitMessage("No new payment SMS found in SIM inbox")
+            }
         }
     }
 
@@ -721,9 +846,37 @@ class ObsViewModel(
 
     fun deleteSms(id: Long) {
         viewModelScope.launch {
-            repository.deleteSms(id)
+            val deleted = repository.deleteSms(id)
             if (selectedDetailId.value == id) selectedDetailId.value = null
-            emitMessage("SMS record deleted")
+            if (deleted != null) {
+                _snackbarEvents.tryEmit(
+                    SnackbarEvent(
+                        message = "Deleted — won't auto-detect again",
+                        undoDeletedRecord = deleted
+                    )
+                )
+            }
+        }
+    }
+
+    fun restoreDeletedSms(entity: PaymentSmsEntity) {
+        viewModelScope.launch {
+            val restored = repository.restoreDeletedSms(entity)
+            if (restored) {
+                emitMessage("Restored ${entity.provider.displayName} (${entity.trxId})")
+            }
+        }
+    }
+
+    fun clearUsedHistory() {
+        viewModelScope.launch {
+            val removed = repository.clearUsedHistory()
+            selectedDetailId.value = null
+            if (removed > 0) {
+                emitMessage("Cleared $removed used record${if (removed == 1) "" else "s"} (won't re-appear)")
+            } else {
+                emitMessage("No used records to clear")
+            }
         }
     }
 
@@ -732,7 +885,14 @@ class ObsViewModel(
             repository.clearAllHistory()
             selectedDetailId.value = null
             verifyOutcome.value = null
-            emitMessage("All local SMS history cleared")
+            emitMessage("History cleared — deleted SMS won't auto-detect again")
+        }
+    }
+
+    fun resetDismissedBlocklist() {
+        viewModelScope.launch {
+            repository.resetDismissedBlocklist()
+            emitMessage("Deleted SMS blocklist reset — tap Scan SIM Inbox to re-import")
         }
     }
 
@@ -748,7 +908,7 @@ class ObsViewModel(
     suspend fun buildExportJson(): String = repository.buildExportJson()
 
     fun emitMessage(text: String) {
-        _messages.tryEmit(text)
+        _snackbarEvents.tryEmit(SnackbarEvent(message = text))
     }
 
     private fun filterHomePayments(

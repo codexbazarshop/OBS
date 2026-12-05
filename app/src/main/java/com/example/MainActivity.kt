@@ -4,11 +4,15 @@ import android.Manifest
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.database.ContentObserver
 import android.graphics.Color as AndroidColor
 import android.net.Uri
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.os.PowerManager
 import android.provider.Settings
+import android.provider.Telephony
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
@@ -59,7 +63,9 @@ import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -94,9 +100,11 @@ import com.example.data.model.AppIconVariant
 import com.example.data.model.AppThemeColor
 import com.example.data.model.BackgroundAnimStyle
 import com.example.data.model.GatewayConfig
+import com.example.data.model.HistoryFilter
 import com.example.ui.components.AnimatedNetworkBackground
 import com.example.ui.components.ManualSmsBottomSheet
 import com.example.ui.components.ObsBrandEmblem
+import com.example.ui.components.ObsSplashOverlay
 import com.example.ui.components.SmsDetailBottomSheet
 import com.example.ui.screens.HistoryScreen
 import com.example.ui.screens.HomeScreen
@@ -111,6 +119,8 @@ import com.example.ui.viewmodel.ObsViewModel
 import com.example.util.CustomMediaManager
 import com.example.util.LauncherIconManager
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
@@ -223,6 +233,7 @@ private fun ObsRootApp(
     var isPermanentlyDenied by rememberSaveable { mutableStateOf(false) }
 
     var activeTab by rememberSaveable { mutableStateOf(MainTab.HOME) }
+    var showLaunchSplash by rememberSaveable { mutableStateOf(true) }
     var showManualSmsSheet by rememberSaveable { mutableStateOf(false) }
     var isProcessingMedia by remember { mutableStateOf(false) }
 
@@ -238,6 +249,7 @@ private fun ObsRootApp(
             isPermanentlyDenied = false
             viewModel.setManualModeBypass(false)
             viewModel.emitMessage("SMS permission granted — auto-reader ready")
+            viewModel.autoDetectFromSimInbox(silent = true, limit = 80, forwardRecentMinutes = 30L)
         } else {
             wasDenied = true
             val canShowRationale = SMS_PERMISSIONS.any { perm ->
@@ -324,8 +336,11 @@ private fun ObsRootApp(
                 isBatteryUnrestricted = checkBatteryUnrestricted(context)
                 viewModel.refreshDayClock()
                 viewModel.syncUsedStatusNow(silent = true)
-                if (granted && viewModel.uiState.value.hasLoadedDeviceSms) {
-                    viewModel.refreshDeviceSmsInbox()
+                if (granted) {
+                    viewModel.autoDetectFromSimInbox(silent = true, limit = 50, forwardRecentMinutes = 30L)
+                    if (viewModel.uiState.value.hasLoadedDeviceSms) {
+                        viewModel.refreshDeviceSmsInbox()
+                    }
                 }
             }
         }
@@ -333,22 +348,66 @@ private fun ObsRootApp(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    // Immediately request READ_SMS and RECEIVE_SMS runtime permissions on first launch if not granted
-    LaunchedEffect(Unit) {
-        if (!hasSmsPermission && !state.manualModeBypass && !permissionRequestedOnce) {
+    // Live ContentObserver on the device SIM SMS database: immediately detects incoming
+    // bKash, Nagad, Rocket & bank payment SMS and refreshes History -> SMS in real time!
+    DisposableEffect(hasSmsPermission) {
+        if (!hasSmsPermission) {
+            onDispose { }
+        } else {
+            var debounceJob: Job? = null
+            val smsObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {
+                override fun onChange(selfChange: Boolean) {
+                    debounceJob?.cancel()
+                    debounceJob = coroutineScope.launch {
+                        delay(900L)
+                        viewModel.autoDetectFromSimInbox(
+                            silent = true,
+                            limit = 25,
+                            forwardRecentMinutes = 30L
+                        )
+                        if (viewModel.uiState.value.hasLoadedDeviceSms) {
+                            viewModel.refreshDeviceSmsInbox()
+                        }
+                    }
+                }
+            }
+            val registered = runCatching {
+                context.contentResolver.registerContentObserver(
+                    Telephony.Sms.CONTENT_URI,
+                    true,
+                    smsObserver
+                )
+            }.isSuccess
+            onDispose {
+                debounceJob?.cancel()
+                if (registered) {
+                    runCatching { context.contentResolver.unregisterContentObserver(smsObserver) }
+                }
+            }
+        }
+    }
+
+    // Request READ_SMS and RECEIVE_SMS right after the brief logo splash finishes
+    LaunchedEffect(showLaunchSplash) {
+        if (!showLaunchSplash && !hasSmsPermission && !state.manualModeBypass && !permissionRequestedOnce) {
             permissionRequestedOnce = true
             smsPermissionLauncher.launch(SMS_PERMISSIONS)
         }
     }
 
-    // Snackbar messages collector
+    // Snackbar messages collector (supports 1-tap UNDO after deleting an SMS record)
     LaunchedEffect(Unit) {
-        viewModel.messages.collect { message ->
+        val undoLabel = context.getString(R.string.action_undo)
+        viewModel.snackbarEvents.collect { event ->
             snackbarHostState.currentSnackbarData?.dismiss()
-            snackbarHostState.showSnackbar(
-                message = message,
-                duration = SnackbarDuration.Short
+            val result = snackbarHostState.showSnackbar(
+                message = event.message,
+                actionLabel = if (event.undoDeletedRecord != null) undoLabel else null,
+                duration = if (event.undoDeletedRecord != null) SnackbarDuration.Long else SnackbarDuration.Short
             )
+            if (result == SnackbarResult.ActionPerformed && event.undoDeletedRecord != null) {
+                viewModel.restoreDeletedSms(event.undoDeletedRecord)
+            }
         }
     }
 
@@ -558,6 +617,10 @@ private fun ObsRootApp(
                                             if (isPermanentlyDenied) openAppInfoSettings(context)
                                             else smsPermissionLauncher.launch(SMS_PERMISSIONS)
                                         },
+                                        onOpenHistoryWithFilter = { filter ->
+                                            viewModel.setHistoryFilter(filter)
+                                            activeTab = MainTab.HISTORY
+                                        },
                                         onExportJson = triggerExport,
                                         modifier = Modifier.padding(innerPadding)
                                     )
@@ -606,6 +669,10 @@ private fun ObsRootApp(
                                         if (isPermanentlyDenied) openAppInfoSettings(context)
                                         else smsPermissionLauncher.launch(SMS_PERMISSIONS)
                                     },
+                                    onOpenHistoryWithFilter = { filter ->
+                                        viewModel.setHistoryFilter(filter)
+                                        activeTab = MainTab.HISTORY
+                                    },
                                     onExportJson = triggerExport
                                 )
                             }
@@ -627,6 +694,12 @@ private fun ObsRootApp(
                 ObsSnackbarHost(snackbarHostState)
             }
         }
+
+        // Clean branded logo splash overlay with large bouncing dots (no circular spinner)
+        ObsSplashOverlay(
+            visible = showLaunchSplash,
+            onFinished = { showLaunchSplash = false }
+        )
     }
 
     if (showManualSmsSheet) {
@@ -678,6 +751,7 @@ private fun MainTabContent(
     onClearCustomBg: () -> Unit,
     onOpenManualSms: () -> Unit,
     onRequestSmsPermission: () -> Unit,
+    onOpenHistoryWithFilter: (HistoryFilter) -> Unit,
     onExportJson: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -692,6 +766,9 @@ private fun MainTabContent(
             onOpenRecordDetail = viewModel::openDetail,
             onRetryFailed = viewModel::retryFailedQueue,
             onSyncUsedStatus = { viewModel.syncUsedStatusNow(silent = false) },
+            onToggleVideoSound = viewModel::setCustomBgVideoSoundEnabled,
+            onOpenUnclaimedHistory = { onOpenHistoryWithFilter(HistoryFilter.UNUSED) },
+            onOpenUsedHistory = { onOpenHistoryWithFilter(HistoryFilter.USED) },
             onInjectSample = { viewModel.injectSampleSms(null) },
             modifier = modifier
         )
@@ -710,6 +787,7 @@ private fun MainTabContent(
             onScanSimInbox = viewModel::scanSimInbox,
             onOpenRecordDetail = viewModel::openDetail,
             onDeleteRecord = viewModel::deleteSms,
+            onClearUsedRecords = viewModel::clearUsedHistory,
             modifier = modifier
         )
 
@@ -739,11 +817,16 @@ private fun MainTabContent(
             onUploadCustomBgImageGif = onUploadCustomBgImageGif,
             onUploadCustomBgVideo = onUploadCustomBgVideo,
             onChangeCustomBgDim = viewModel::setCustomBgDim,
+            onToggleVideoSound = viewModel::setCustomBgVideoSoundEnabled,
+            onChangeVideoVolume = viewModel::setCustomBgVideoVolume,
+            onChangeVideoSpeed = viewModel::setCustomBgVideoSpeed,
+            onToggleVideoPaused = viewModel::setCustomBgVideoPaused,
             onClearCustomBg = onClearCustomBg,
             onToggleBkash = { viewModel.setProviderEnabled(bkash = it) },
             onToggleNagad = { viewModel.setProviderEnabled(nagad = it) },
             onToggleRocket = { viewModel.setProviderEnabled(rocket = it) },
             onToggleAllSms = { viewModel.setProviderEnabled(allSms = it) },
+            onToggleAutoDetectSim = viewModel::setAutoDetectSimPayments,
             onToggleAutoForward = viewModel::setAutoForward,
             onToggleAutoSyncUsed = viewModel::setAutoSyncUsedStatus,
             onSelectSimSlot = viewModel::setSimSlot,
@@ -756,6 +839,7 @@ private fun MainTabContent(
             onExportJsonLogs = onExportJson,
             onOpenAppInfo = { openAppInfoSettings(context) },
             onOpenBatteryOpt = { openBatteryOptimizationSettings(context) },
+            onResetDismissedBlocklist = viewModel::resetDismissedBlocklist,
             onClearHistoryConfirmed = viewModel::clearAllHistory,
             onDisconnectConfirmed = {
                 viewModel.disconnectGateway(onDisconnected = {})
@@ -856,6 +940,20 @@ private fun ObsSnackbarHost(hostState: SnackbarHostState) {
             containerColor = obs.cardElevated,
             contentColor = obs.textPrimary,
             shape = RoundedCornerShape(14.dp),
+            action = data.visuals.actionLabel?.let { label ->
+                {
+                    TextButton(
+                        onClick = { data.performAction() },
+                        modifier = Modifier.testTag("snackbar_undo_button")
+                    ) {
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                            color = obs.cyanGlow
+                        )
+                    }
+                }
+            },
             modifier = Modifier
                 .padding(horizontal = 12.dp, vertical = 6.dp)
                 .border(1.dp, obs.cyanSoft.copy(alpha = 0.55f), RoundedCornerShape(14.dp))

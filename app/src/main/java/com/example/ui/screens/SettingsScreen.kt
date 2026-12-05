@@ -27,6 +27,7 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BatteryChargingFull
+import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.FileDownload
@@ -112,11 +113,16 @@ fun SettingsScreen(
     onUploadCustomBgImageGif: () -> Unit,
     onUploadCustomBgVideo: () -> Unit,
     onChangeCustomBgDim: (Float) -> Unit,
+    onToggleVideoSound: (Boolean) -> Unit,
+    onChangeVideoVolume: (Float) -> Unit,
+    onChangeVideoSpeed: (Float) -> Unit,
+    onToggleVideoPaused: (Boolean) -> Unit,
     onClearCustomBg: () -> Unit,
     onToggleBkash: (Boolean) -> Unit,
     onToggleNagad: (Boolean) -> Unit,
     onToggleRocket: (Boolean) -> Unit,
     onToggleAllSms: (Boolean) -> Unit,
+    onToggleAutoDetectSim: (Boolean) -> Unit,
     onToggleAutoForward: (Boolean) -> Unit,
     onToggleAutoSyncUsed: (Boolean) -> Unit,
     onSelectSimSlot: (SimSlot) -> Unit,
@@ -129,6 +135,7 @@ fun SettingsScreen(
     onExportJsonLogs: () -> Unit,
     onOpenAppInfo: () -> Unit,
     onOpenBatteryOpt: () -> Unit,
+    onResetDismissedBlocklist: () -> Unit,
     onClearHistoryConfirmed: () -> Unit,
     onDisconnectConfirmed: () -> Unit,
     modifier: Modifier = Modifier
@@ -144,6 +151,7 @@ fun SettingsScreen(
     var showSamplePicker by remember { mutableStateOf(false) }
     var showColorStudio by remember { mutableStateOf(false) }
     var showClearConfirm by remember { mutableStateOf(false) }
+    var showResetBlocklistConfirm by remember { mutableStateOf(false) }
     var showDisconnectConfirm by remember { mutableStateOf(false) }
 
     LaunchedEffect(state.config.projectName, state.config.webhookUrl, state.config.secretApiKey) {
@@ -524,10 +532,18 @@ fun SettingsScreen(
                     activeType = state.config.customBgType,
                     hasActiveFile = state.config.customBgPath.isNotBlank(),
                     dimAlpha = state.config.customBgDim,
+                    videoSoundEnabled = state.config.customBgVideoSoundEnabled,
+                    videoVolume = state.config.customBgVideoVolume,
+                    videoSpeed = state.config.customBgVideoSpeed,
+                    videoPaused = state.config.customBgVideoPaused,
                     isBusy = isProcessingMedia,
                     onPickImageOrGif = onUploadCustomBgImageGif,
                     onPickVideo = onUploadCustomBgVideo,
                     onDimChange = onChangeCustomBgDim,
+                    onToggleVideoSound = onToggleVideoSound,
+                    onVideoVolumeChange = onChangeVideoVolume,
+                    onVideoSpeedChange = onChangeVideoSpeed,
+                    onToggleVideoPaused = onToggleVideoPaused,
                     onClearCustomBg = onClearCustomBg
                 )
 
@@ -645,6 +661,34 @@ fun SettingsScreen(
                     color = obs.borderMuted.copy(alpha = 0.7f),
                     modifier = Modifier.padding(vertical = 6.dp)
                 )
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable { onToggleAutoDetectSim(!state.config.autoDetectSimPayments) }
+                        .padding(vertical = 6.dp)
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = stringResource(R.string.settings_auto_detect_sim),
+                            style = MaterialTheme.typography.bodyLarge.copy(fontSize = 14.5.sp),
+                            color = obs.textPrimary
+                        )
+                        Text(
+                            text = stringResource(R.string.settings_auto_detect_sim_sub),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = obs.textMuted
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
+                    ObsSwitch(
+                        checked = state.config.autoDetectSimPayments,
+                        onCheckedChange = onToggleAutoDetectSim,
+                        modifier = Modifier.testTag("switch_auto_detect_sim")
+                    )
+                }
 
                 SettingsSwitchRow(
                     label = stringResource(R.string.settings_auto_forward),
@@ -906,6 +950,17 @@ fun SettingsScreen(
                     testTag = "settings_scan_inbox_button"
                 )
 
+                if (state.dismissedSmsCount > 0) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    SettingsActionTile(
+                        icon = Icons.Rounded.Block,
+                        title = stringResource(R.string.settings_dismissed_title, state.dismissedSmsCount),
+                        subtitle = stringResource(R.string.settings_dismissed_sub),
+                        onClick = { showResetBlocklistConfirm = true },
+                        testTag = "settings_reset_blocklist_button"
+                    )
+                }
+
                 Spacer(modifier = Modifier.height(8.dp))
 
                 TextButton(
@@ -1041,6 +1096,19 @@ fun SettingsScreen(
             onConfirm = {
                 showClearConfirm = false
                 onClearHistoryConfirmed()
+            }
+        )
+    }
+
+    if (showResetBlocklistConfirm) {
+        ConfirmActionDialog(
+            title = stringResource(R.string.confirm_reset_blocklist_title),
+            body = stringResource(R.string.confirm_reset_blocklist_body),
+            confirmLabel = stringResource(R.string.action_reset),
+            onDismiss = { showResetBlocklistConfirm = false },
+            onConfirm = {
+                showResetBlocklistConfirm = false
+                onResetDismissedBlocklist()
             }
         )
     }

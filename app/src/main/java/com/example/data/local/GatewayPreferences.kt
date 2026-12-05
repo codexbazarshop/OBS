@@ -38,6 +38,7 @@ class GatewayPreferences(private val context: Context) {
         val ENABLE_ALL_SMS = booleanPreferencesKey("enable_all_sms")
         val IS_ONLINE = booleanPreferencesKey("is_online")
         val AUTO_FORWARD = booleanPreferencesKey("auto_forward")
+        val AUTO_DETECT_SIM_PAYMENTS = booleanPreferencesKey("auto_detect_sim_payments")
         val AUTO_SYNC_USED_STATUS = booleanPreferencesKey("auto_sync_used_status")
         val DUPLICATE_TRX_LOCK = booleanPreferencesKey("duplicate_trx_lock")
         val IS_CONFIGURED = booleanPreferencesKey("is_configured")
@@ -52,6 +53,10 @@ class GatewayPreferences(private val context: Context) {
         val CUSTOM_BG_PATH = stringPreferencesKey("custom_bg_path")
         val CUSTOM_BG_TYPE = stringPreferencesKey("custom_bg_type")
         val CUSTOM_BG_DIM = floatPreferencesKey("custom_bg_dim")
+        val CUSTOM_BG_VIDEO_SOUND = booleanPreferencesKey("custom_bg_video_sound")
+        val CUSTOM_BG_VIDEO_VOLUME = floatPreferencesKey("custom_bg_video_volume")
+        val CUSTOM_BG_VIDEO_SPEED = floatPreferencesKey("custom_bg_video_speed")
+        val CUSTOM_BG_VIDEO_PAUSED = booleanPreferencesKey("custom_bg_video_paused")
     }
 
     val configFlow: Flow<GatewayConfig> = context.gatewayDataStore.data
@@ -114,6 +119,10 @@ class GatewayPreferences(private val context: Context) {
 
     suspend fun setAutoForward(enabled: Boolean) {
         context.gatewayDataStore.edit { it[Keys.AUTO_FORWARD] = enabled }
+    }
+
+    suspend fun setAutoDetectSimPayments(enabled: Boolean) {
+        context.gatewayDataStore.edit { it[Keys.AUTO_DETECT_SIM_PAYMENTS] = enabled }
     }
 
     suspend fun setAutoSyncUsedStatus(enabled: Boolean) {
@@ -204,6 +213,34 @@ class GatewayPreferences(private val context: Context) {
         }
     }
 
+    suspend fun setCustomBgVideoSoundEnabled(enabled: Boolean) {
+        context.gatewayDataStore.edit { prefs ->
+            prefs[Keys.CUSTOM_BG_VIDEO_SOUND] = enabled
+        }
+    }
+
+    suspend fun setCustomBgVideoVolume(volume: Float) {
+        context.gatewayDataStore.edit { prefs ->
+            val safe = volume.coerceIn(0f, 1f)
+            prefs[Keys.CUSTOM_BG_VIDEO_VOLUME] = safe
+            if (safe > 0.01f) {
+                prefs[Keys.CUSTOM_BG_VIDEO_SOUND] = true
+            }
+        }
+    }
+
+    suspend fun setCustomBgVideoSpeed(speed: Float) {
+        context.gatewayDataStore.edit { prefs ->
+            prefs[Keys.CUSTOM_BG_VIDEO_SPEED] = speed.coerceIn(0.5f, 1.5f)
+        }
+    }
+
+    suspend fun setCustomBgVideoPaused(paused: Boolean) {
+        context.gatewayDataStore.edit { prefs ->
+            prefs[Keys.CUSTOM_BG_VIDEO_PAUSED] = paused
+        }
+    }
+
     suspend fun disconnectGateway() {
         context.gatewayDataStore.edit { prefs ->
             prefs.remove(Keys.PROJECT_NAME)
@@ -233,6 +270,7 @@ class GatewayPreferences(private val context: Context) {
             enableAllSms = this[Keys.ENABLE_ALL_SMS] ?: true,
             isOnline = this[Keys.IS_ONLINE] ?: true,
             autoForward = this[Keys.AUTO_FORWARD] ?: true,
+            autoDetectSimPayments = this[Keys.AUTO_DETECT_SIM_PAYMENTS] ?: true,
             autoSyncUsedStatus = this[Keys.AUTO_SYNC_USED_STATUS] ?: true,
             duplicateTrxLock = this[Keys.DUPLICATE_TRX_LOCK] ?: true,
             isConfigured = this[Keys.IS_CONFIGURED] ?: false,
@@ -245,7 +283,11 @@ class GatewayPreferences(private val context: Context) {
             customLogoPath = this[Keys.CUSTOM_LOGO_PATH].orEmpty(),
             customBgPath = this[Keys.CUSTOM_BG_PATH].orEmpty(),
             customBgType = CustomBgMediaType.fromCode(this[Keys.CUSTOM_BG_TYPE]),
-            customBgDim = (this[Keys.CUSTOM_BG_DIM] ?: 0.56f).coerceIn(0.15f, 0.85f)
+            customBgDim = (this[Keys.CUSTOM_BG_DIM] ?: 0.56f).coerceIn(0.15f, 0.85f),
+            customBgVideoSoundEnabled = this[Keys.CUSTOM_BG_VIDEO_SOUND] ?: true,
+            customBgVideoVolume = (this[Keys.CUSTOM_BG_VIDEO_VOLUME] ?: 0.75f).coerceIn(0f, 1f),
+            customBgVideoSpeed = (this[Keys.CUSTOM_BG_VIDEO_SPEED] ?: 1.0f).coerceIn(0.5f, 1.5f),
+            customBgVideoPaused = this[Keys.CUSTOM_BG_VIDEO_PAUSED] ?: false
         )
     }
 }

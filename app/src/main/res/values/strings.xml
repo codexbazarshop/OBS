@@ -12,6 +12,7 @@
     <string name="cd_sync_used_status">Sync used status from website</string>
     <string name="cd_clear_search">Clear search query</string>
     <string name="cd_refresh_sms_inbox">Refresh SIM SMS inbox</string>
+    <string name="cd_toggle_video_sound">Toggle background video sound</string>
     <string name="cd_back">Navigate back</string>
 
     <!-- Navigation -->
@@ -98,8 +99,11 @@
     <string name="history_sms_search_hint">Search sender, number, or message…</string>
     <string name="filter_all">All</string>
     <string name="filter_sim_sms">SIM SMS</string>
-    <string name="filter_unused_trx">Unused TrxID</string>
-    <string name="filter_used_trx">Used TrxID</string>
+    <string name="filter_unused_trx">Unclaimed</string>
+    <string name="filter_used_trx">Used</string>
+    <string name="action_clear_used">Clear Used</string>
+    <string name="confirm_clear_used_title">Clear all used records?</string>
+    <string name="confirm_clear_used_body">Removes all Used/Claimed payments from OBS History and prevents auto-detect from re-adding them. Your phone SIM SMS stays safe.</string>
     <string name="empty_history_title">No matching records</string>
     <string name="empty_history_body">Try clearing your search or switching filter chips, or add a payment SMS manually.</string>
     <string name="sms_inbox_perm_title">Allow SMS access to view inbox</string>
@@ -122,11 +126,12 @@
     <string name="action_retry_sync">Retry Sync</string>
     <string name="action_mark_used">Mark Used</string>
     <string name="action_delete_sms">Delete SMS</string>
-    <string name="confirm_delete_title">Delete this SMS?</string>
-    <string name="confirm_delete_body">This removes the local record from your SQLite history permanently.</string>
+    <string name="confirm_delete_title">Delete from OBS History?</string>
+    <string name="confirm_delete_body">Removes this record from OBS and blocks auto-detect from adding it again. Your phone SIM SMS stays safe in History → SMS.</string>
     <string name="action_delete">Delete</string>
+    <string name="action_undo">UNDO</string>
     <string name="action_cancel">Cancel</string>
-    <string name="status_unused">Unused</string>
+    <string name="status_unused">Unclaimed</string>
     <string name="status_used">Used</string>
     <string name="status_synced">Synced</string>
     <string name="status_failed">Failed</string>
@@ -151,6 +156,8 @@
     <string name="settings_nagad_reader">Nagad SIM SMS Reader</string>
     <string name="settings_rocket_reader">Rocket SIM SMS Reader</string>
     <string name="settings_other_reader">All SMS (incl. Other SMS)</string>
+    <string name="settings_auto_detect_sim">Auto-Detect SIM Payments</string>
+    <string name="settings_auto_detect_sim_sub">Automatically detects bKash, Nagad, Rocket &amp; Bank SMS (English &amp; Bengali) into Home &amp; History</string>
     <string name="settings_auto_forward">Auto-Forward</string>
     <string name="settings_auto_sync_used">Auto-Sync Used Status</string>
     <string name="settings_auto_sync_used_sub">Checks website every 15s and marks claimed TrxIDs automatically</string>
@@ -165,6 +172,10 @@
     <string name="settings_sync_inbox">Scan SIM Inbox</string>
     <string name="settings_sample_injector">Demo / Sample SMS Injector</string>
     <string name="settings_export_json">Export Logs (JSON)</string>
+    <string name="settings_dismissed_title">Deleted SMS Blocklist (%1$d)</string>
+    <string name="settings_dismissed_sub">Hidden from auto-detect forever • Tap to reset</string>
+    <string name="confirm_reset_blocklist_title">Reset deleted SMS blocklist?</string>
+    <string name="confirm_reset_blocklist_body">Previously deleted payment SMS will be allowed again the next time auto-detect or Scan SIM Inbox runs.</string>
     <string name="settings_clear_history">Clear History</string>
     <string name="settings_danger_zone">Danger Zone</string>
     <string name="settings_disconnect">Disconnect Gateway</string>
@@ -176,10 +187,17 @@
     <string name="settings_bg_anim_label">Background &amp; Motion</string>
     <string name="settings_bg_anim_sub">Pick a built-in animation or upload your own photo, GIF, or video</string>
     <string name="settings_custom_bg_title">Custom Photo / GIF / Video</string>
-    <string name="settings_custom_bg_sub">Plays animated GIFs &amp; muted looping videos behind the app</string>
+    <string name="settings_custom_bg_sub">Full-length looping video with sound, animated GIF, or photo</string>
     <string name="action_upload_photo_gif">Photo / GIF</string>
     <string name="action_upload_video">Upload Video</string>
     <string name="settings_bg_dim_label">Background Overlay Dim</string>
+    <string name="settings_video_volume_label">Video Sound Volume</string>
+    <string name="settings_video_speed_label">Playback Speed</string>
+    <string name="video_sound_on">Sound ON</string>
+    <string name="video_sound_muted">Muted</string>
+    <string name="video_state_playing">Playing</string>
+    <string name="video_state_paused">Paused</string>
+    <string name="settings_video_autostop_note">Full video loops continuously • Sound stops automatically when you exit OBS</string>
     <string name="settings_logo_label">App Icon &amp; Logo</string>
     <string name="settings_logo_sub">Upload your own photo logo or switch between 9 built-in launcher icons</string>
     <string name="settings_custom_logo_title">Custom Logo Photo</string>
@@ -211,7 +229,7 @@
     <string name="perm_badge_needed">Turn On</string>
     <string name="perm_badge_open">Open</string>
     <string name="confirm_clear_title">Clear all SMS history?</string>
-    <string name="confirm_clear_body">Every stored transaction record and queued webhook item will be deleted from this device.</string>
+    <string name="confirm_clear_body">Every stored transaction record will be removed from OBS and blocked from re-importing via auto-detect. Your phone SIM SMS inbox stays untouched.</string>
     <string name="confirm_disconnect_title">Disconnect gateway?</string>
     <string name="confirm_disconnect_body">Your saved webhook URL and encrypted secret API key will be cleared and you will return to Gateway Connect.</string>
     <string name="action_clear_all">Clear All</string>

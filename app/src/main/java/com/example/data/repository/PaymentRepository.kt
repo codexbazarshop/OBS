@@ -1,10 +1,14 @@
 package com.example.data.repository
 
+import android.Manifest
 import android.content.Context
+import android.content.pm.PackageManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.provider.Telephony
+import androidx.core.content.ContextCompat
 import com.example.data.local.DeviceSmsReader
+import com.example.data.local.DismissedSmsKey
 import com.example.data.local.GatewayPreferences
 import com.example.data.local.PaymentSmsDao
 import com.example.data.local.PaymentSmsEntity
@@ -26,6 +30,8 @@ import com.example.data.network.WebhookResult
 import com.example.data.parser.SmsPaymentParser
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.util.Locale
 import kotlin.random.Random
@@ -57,15 +63,27 @@ data class ClaimSyncOutcome(
     val message: String = ""
 )
 
+data class AutoDetectSummary(
+    val importedCount: Int = 0,
+    val forwardedCount: Int = 0,
+    val providersFound: Set<PaymentProvider> = emptySet()
+)
+
 class PaymentRepository(
     private val context: Context,
     private val dao: PaymentSmsDao,
     private val preferences: GatewayPreferences,
     private val webhookClient: WebhookClient
 ) {
+    private val ingestMutex = Mutex()
     val allPaymentsFlow: Flow<List<PaymentSmsEntity>> = dao.observeAll()
+    val dismissedCountFlow: Flow<Int> = dao.observeDismissedMessageCount()
     val configFlow: Flow<GatewayConfig> = preferences.configFlow
     val manualModeBypassFlow: Flow<Boolean> = preferences.manualModeBypassFlow
+
+    fun hasReadSmsPermission(): Boolean =
+        ContextCompat.checkSelfPermission(context, Manifest.permission.READ_SMS) ==
+            PackageManager.PERMISSION_GRANTED
 
     fun isValidWebhookUrl(url: String): Boolean = webhookClient.isValidHttpsUrl(url)
 
@@ -99,6 +117,7 @@ class PaymentRepository(
 
     suspend fun setOnline(online: Boolean) = preferences.setOnline(online)
     suspend fun setAutoForward(enabled: Boolean) = preferences.setAutoForward(enabled)
+    suspend fun setAutoDetectSimPayments(enabled: Boolean) = preferences.setAutoDetectSimPayments(enabled)
     suspend fun setAutoSyncUsedStatus(enabled: Boolean) = preferences.setAutoSyncUsedStatus(enabled)
     suspend fun setDuplicateTrxLock(enabled: Boolean) = preferences.setDuplicateTrxLock(enabled)
     suspend fun setSimSlot(slot: SimSlot) = preferences.setSimSlot(slot)
@@ -121,6 +140,14 @@ class PaymentRepository(
     suspend fun setCustomBackgroundMedia(path: String, type: CustomBgMediaType) =
         preferences.setCustomBackgroundMedia(path, type)
     suspend fun setCustomBgDim(dim: Float) = preferences.setCustomBgDim(dim)
+    suspend fun setCustomBgVideoSoundEnabled(enabled: Boolean) =
+        preferences.setCustomBgVideoSoundEnabled(enabled)
+    suspend fun setCustomBgVideoVolume(volume: Float) =
+        preferences.setCustomBgVideoVolume(volume)
+    suspend fun setCustomBgVideoSpeed(speed: Float) =
+        preferences.setCustomBgVideoSpeed(speed)
+    suspend fun setCustomBgVideoPaused(paused: Boolean) =
+        preferences.setCustomBgVideoPaused(paused)
     suspend fun disconnectGateway() = preferences.disconnectGateway()
 
     suspend fun loadDeviceSmsThreads(maxMessages: Int = 600): List<DeviceSmsThread> =
@@ -137,15 +164,21 @@ class PaymentRepository(
         if (parsed.amount <= 0.0) {
             return@withContext SaveSmsOutcome.Ignored("No Taka amount detected in this SMS")
         }
-        if (dao.existsExactMessage(parsed.sender, rawBody.trim(), timestamp)) {
+        val trimmedBody = rawBody.trim()
+        if (dao.existsExactMessage(parsed.sender, trimmedBody, timestamp)) {
             return@withContext SaveSmsOutcome.DuplicateBlocked(parsed.trxId)
+        }
+        // Intentional user import from History -> SMS unblocks this SMS if it was previously deleted
+        val unblockKeys = DismissedSmsKey.buildKeys(parsed.trxId, trimmedBody)
+        if (unblockKeys.isNotEmpty()) {
+            dao.removeDismissed(unblockKeys)
         }
         persistAndOptionallyForward(
             provider = parsed.provider,
             amount = parsed.amount,
             trxId = parsed.trxId,
             sender = parsed.sender,
-            rawSms = rawBody.trim(),
+            rawSms = trimmedBody,
             timestamp = timestamp,
             simSlot = simLabel ?: "SIM Inbox",
             source = SmsSource.SIM_SMS,
@@ -162,6 +195,7 @@ class PaymentRepository(
 
     /**
      * Handles an incoming live SMS captured by SmsPaymentReceiver.
+     * Serialized with [ingestMutex] so concurrent broadcast + ContentObserver triggers never duplicate.
      */
     suspend fun ingestIncomingSimSms(
         sender: String,
@@ -169,91 +203,189 @@ class PaymentRepository(
         timestamp: Long,
         detectedSimSlot: SimSlot
     ): SaveSmsOutcome = withContext(Dispatchers.IO) {
-        val config = preferences.getConfigSnapshot()
-        if (config.simSlot != SimSlot.ANY && detectedSimSlot != SimSlot.ANY && config.simSlot != detectedSimSlot) {
-            return@withContext SaveSmsOutcome.Ignored("Filtered out by SIM slot setting")
-        }
-
-        val parsed = SmsPaymentParser.parse(sender = sender, rawBody = body, allowFallbackTrx = true)
-        if (!config.isProviderEnabled(parsed.provider)) {
-            return@withContext SaveSmsOutcome.Ignored("${parsed.provider.displayName} reader is OFF")
-        }
-
-        // Only auto-capture SMS that look like payment alerts unless "All SMS" is on and has an amount
-        if (!parsed.isPaymentMatch) {
-            if (!(config.enableAllSms && parsed.amount > 0.0)) {
-                return@withContext SaveSmsOutcome.Ignored("Non-payment SMS skipped")
+        ingestMutex.withLock {
+            val config = preferences.getConfigSnapshot()
+            if (!config.autoDetectSimPayments) {
+                return@withLock SaveSmsOutcome.Ignored("Auto-detect is paused in Settings")
             }
-        }
+            if (config.simSlot != SimSlot.ANY && detectedSimSlot != SimSlot.ANY && config.simSlot != detectedSimSlot) {
+                return@withLock SaveSmsOutcome.Ignored("Filtered out by SIM slot setting")
+            }
 
-        if (dao.existsExactMessage(parsed.sender, body.trim(), timestamp)) {
-            return@withContext SaveSmsOutcome.DuplicateBlocked(parsed.trxId)
-        }
+            val parsed = SmsPaymentParser.parse(sender = sender, rawBody = body, allowFallbackTrx = true)
+            if (!config.isProviderEnabled(parsed.provider)) {
+                return@withLock SaveSmsOutcome.Ignored("${parsed.provider.displayName} reader is OFF")
+            }
 
-        persistAndOptionallyForward(
-            provider = parsed.provider,
-            amount = parsed.amount,
-            trxId = parsed.trxId,
-            sender = parsed.sender,
-            rawSms = body.trim(),
-            timestamp = timestamp,
-            simSlot = detectedSimSlot.label,
-            source = SmsSource.SIM_SMS,
-            forwardNow = config.isOnline && config.autoForward
-        )
+            if (!parsed.isPaymentMatch) {
+                return@withLock SaveSmsOutcome.Ignored("Non-payment SMS skipped")
+            }
+
+            val trimmedBody = body.trim()
+            if (isDismissedByUser(parsed.trxId, trimmedBody)) {
+                return@withLock SaveSmsOutcome.Ignored("Previously deleted from OBS History")
+            }
+            if (dao.existsExactMessage(parsed.sender, trimmedBody, timestamp)) {
+                return@withLock SaveSmsOutcome.DuplicateBlocked(parsed.trxId)
+            }
+            if (parsed.trxId.isNotBlank() && dao.findByTrxId(parsed.trxId) != null) {
+                return@withLock SaveSmsOutcome.DuplicateBlocked(parsed.trxId)
+            }
+
+            persistAndOptionallyForward(
+                provider = parsed.provider,
+                amount = parsed.amount,
+                trxId = parsed.trxId,
+                sender = parsed.sender,
+                rawSms = trimmedBody,
+                timestamp = timestamp,
+                simSlot = detectedSimSlot.label,
+                source = SmsSource.SIM_SMS,
+                forwardNow = config.isOnline && config.autoForward
+            )
+        }
     }
 
     /**
-     * Reads recent SMS from the Android SIM Inbox when READ_SMS permission is granted.
+     * Reads recent SMS from the Android SIM Inbox when READ_SMS permission is granted,
+     * automatically detects bKash / Nagad / Rocket / Bank payment messages, and stores them
+     * in OBS's main payment dashboard (leaving the phone's SMS inbox completely untouched).
+     *
+     * When [autoForwardRecentMinutes] > 0, freshly arrived payment SMS within that window
+     * are also auto-forwarded to the configured HTTPS webhook if Online & Auto-Forward are ON.
      */
-    suspend fun scanSimInbox(limit: Int = 80): Int = withContext(Dispatchers.IO) {
-        val config = preferences.getConfigSnapshot()
-        var imported = 0
-        val projection = arrayOf(
-            Telephony.Sms.ADDRESS,
-            Telephony.Sms.BODY,
-            Telephony.Sms.DATE
-        )
-        val sortOrder = "${Telephony.Sms.DATE} DESC"
-        runCatching {
-            context.contentResolver.query(
-                Telephony.Sms.Inbox.CONTENT_URI,
-                projection,
-                null,
-                null,
-                sortOrder
-            )?.use { cursor ->
-                val addrIdx = cursor.getColumnIndex(Telephony.Sms.ADDRESS)
-                val bodyIdx = cursor.getColumnIndex(Telephony.Sms.BODY)
-                val dateIdx = cursor.getColumnIndex(Telephony.Sms.DATE)
-                var checked = 0
-                while (cursor.moveToNext() && checked < limit) {
-                    checked++
-                    val addr = if (addrIdx >= 0) cursor.getString(addrIdx).orEmpty() else ""
-                    val body = if (bodyIdx >= 0) cursor.getString(bodyIdx).orEmpty() else ""
-                    val date = if (dateIdx >= 0) cursor.getLong(dateIdx) else System.currentTimeMillis()
-                    val parsed = SmsPaymentParser.parse(addr, body, allowFallbackTrx = false)
-                    if (!parsed.isPaymentMatch || parsed.trxId.isBlank()) continue
-                    if (!config.isProviderEnabled(parsed.provider)) continue
-                    if (dao.existsExactMessage(parsed.sender, body.trim(), date)) continue
+    suspend fun scanSimInboxDetailed(
+        limit: Int = 100,
+        autoForwardRecentMinutes: Long = 0L
+    ): AutoDetectSummary = withContext(Dispatchers.IO) {
+        if (!hasReadSmsPermission()) return@withContext AutoDetectSummary()
 
-                    val outcome = persistAndOptionallyForward(
-                        provider = parsed.provider,
-                        amount = parsed.amount,
-                        trxId = parsed.trxId,
-                        sender = parsed.sender,
-                        rawSms = body.trim(),
-                        timestamp = date,
-                        simSlot = "SIM Inbox",
-                        source = SmsSource.SIM_SMS,
-                        forwardNow = false // Queue quietly without flooding historical webhooks
+        ingestMutex.withLock {
+            val config = preferences.getConfigSnapshot()
+            val nowMs = System.currentTimeMillis()
+            val forwardCutoffMs = if (autoForwardRecentMinutes > 0L) {
+                nowMs - (autoForwardRecentMinutes * 60_000L)
+            } else {
+                Long.MAX_VALUE
+            }
+
+            var imported = 0
+            var forwarded = 0
+            val foundProviders = LinkedHashSet<PaymentProvider>()
+
+            val baseProjection = arrayOf(
+                Telephony.Sms.ADDRESS,
+                Telephony.Sms.BODY,
+                Telephony.Sms.DATE
+            )
+            val withSubProjection = baseProjection + arrayOf("sub_id")
+            val sortOrder = "${Telephony.Sms.DATE} DESC"
+
+            val cursor = runCatching {
+                context.contentResolver.query(
+                    Telephony.Sms.Inbox.CONTENT_URI,
+                    withSubProjection,
+                    null,
+                    null,
+                    sortOrder
+                )
+            }.getOrElse {
+                runCatching {
+                    context.contentResolver.query(
+                        Telephony.Sms.Inbox.CONTENT_URI,
+                        baseProjection,
+                        null,
+                        null,
+                        sortOrder
                     )
-                    if (outcome is SaveSmsOutcome.Saved) imported++
+                }.getOrNull()
+            }
+
+            data class InboxItem(val addr: String, val body: String, val date: Long, val rawSubId: Int?)
+            val rows = ArrayList<InboxItem>(minOf(limit, 64))
+            cursor?.use { c ->
+                val addrIdx = c.getColumnIndex(Telephony.Sms.ADDRESS)
+                val bodyIdx = c.getColumnIndex(Telephony.Sms.BODY)
+                val dateIdx = c.getColumnIndex(Telephony.Sms.DATE)
+                val subIdx = c.getColumnIndex("sub_id")
+                var checked = 0
+                while (c.moveToNext() && checked < limit) {
+                    checked++
+                    val addr = if (addrIdx >= 0) c.getString(addrIdx).orEmpty() else ""
+                    val body = if (bodyIdx >= 0) c.getString(bodyIdx).orEmpty().trim() else ""
+                    if (body.isEmpty()) continue
+                    val date = if (dateIdx >= 0) c.getLong(dateIdx) else nowMs
+                    val rawSub = if (subIdx >= 0 && !c.isNull(subIdx)) c.getInt(subIdx) else null
+                    rows.add(InboxItem(addr, body, date, rawSub))
                 }
             }
+
+            val distinctSubs = rows.mapNotNull { it.rawSubId }.filter { it >= 0 }.distinct().sorted()
+            val subToSlot = distinctSubs.mapIndexed { idx, sub ->
+                sub to when (idx) {
+                    0 -> SimSlot.SIM_1
+                    1 -> SimSlot.SIM_2
+                    else -> SimSlot.ANY
+                }
+            }.toMap()
+
+            // Process oldest-to-newest within slice so webhook order matches arrival order
+            for (row in rows.asReversed()) {
+                val detectedSlot = row.rawSubId?.let { subToSlot[it] } ?: SimSlot.ANY
+                if (config.simSlot != SimSlot.ANY && detectedSlot != SimSlot.ANY && config.simSlot != detectedSlot) {
+                    continue
+                }
+
+                // Require explicit TrxID for generic OTHER bank alerts; allow deterministic ref for official bKash/Nagad/Rocket received SMS
+                val strictParsed = SmsPaymentParser.parse(row.addr, row.body, allowFallbackTrx = false)
+                if (!strictParsed.isPaymentMatch) continue
+                if (!config.isProviderEnabled(strictParsed.provider)) continue
+
+                val parsed = if (strictParsed.trxId.isNotBlank()) {
+                    strictParsed
+                } else if (strictParsed.provider != PaymentProvider.OTHER) {
+                    SmsPaymentParser.parse(row.addr, row.body, allowFallbackTrx = true)
+                } else {
+                    continue
+                }
+
+                if (isDismissedByUser(parsed.trxId, row.body)) continue
+                if (parsed.trxId.isNotBlank() && dao.findByTrxId(parsed.trxId) != null) continue
+                if (dao.existsExactMessage(parsed.sender, row.body, row.date)) continue
+
+                val shouldForwardNow = config.isConfigured &&
+                    config.isOnline &&
+                    config.autoForward &&
+                    row.date >= forwardCutoffMs
+
+                val outcome = persistAndOptionallyForward(
+                    provider = parsed.provider,
+                    amount = parsed.amount,
+                    trxId = parsed.trxId,
+                    sender = parsed.sender,
+                    rawSms = row.body,
+                    timestamp = row.date,
+                    simSlot = if (detectedSlot == SimSlot.ANY) "SIM Inbox" else detectedSlot.label,
+                    source = SmsSource.SIM_SMS,
+                    forwardNow = shouldForwardNow
+                )
+                if (outcome is SaveSmsOutcome.Saved) {
+                    imported++
+                    foundProviders.add(parsed.provider)
+                    if (outcome.syncResult?.success == true) forwarded++
+                }
+            }
+
+            AutoDetectSummary(
+                importedCount = imported,
+                forwardedCount = forwarded,
+                providersFound = foundProviders
+            )
         }
-        imported
     }
+
+    suspend fun scanSimInbox(limit: Int = 100): Int =
+        scanSimInboxDetailed(limit = limit, autoForwardRecentMinutes = 0L).importedCount
 
     suspend fun addRawManualSms(
         sender: String,
@@ -264,12 +396,15 @@ class PaymentRepository(
         if (parsed.amount <= 0.0) {
             return@withContext SaveSmsOutcome.Ignored("Could not detect a valid Taka amount in the SMS")
         }
+        val trimmedRaw = rawSms.trim()
+        val unblockKeys = DismissedSmsKey.buildKeys(parsed.trxId, trimmedRaw)
+        if (unblockKeys.isNotEmpty()) dao.removeDismissed(unblockKeys)
         persistAndOptionallyForward(
             provider = parsed.provider,
             amount = parsed.amount,
             trxId = parsed.trxId,
             sender = parsed.sender,
-            rawSms = rawSms.trim(),
+            rawSms = trimmedRaw,
             timestamp = System.currentTimeMillis(),
             simSlot = "Manual",
             source = SmsSource.MANUAL,
@@ -295,6 +430,8 @@ class PaymentRepository(
                 PaymentProvider.OTHER -> "Account credited with BDT ${"%.2f".format(Locale.US, amount)} from $cleanSender. Ref: $cleanTrx"
             }
         }
+        val unblockKeys = DismissedSmsKey.buildKeys(cleanTrx, builtRaw)
+        if (unblockKeys.isNotEmpty()) dao.removeDismissed(unblockKeys)
         persistAndOptionallyForward(
             provider = provider,
             amount = amount,
@@ -513,9 +650,91 @@ class PaymentRepository(
         )
     }
 
-    suspend fun deleteSms(id: Long) = dao.deleteById(id)
+    /**
+     * Permanently deletes a record from OBS local History and registers its TrxID & normalized
+     * SMS body hash in `dismissed_sms` so auto-detect NEVER re-imports it again.
+     * The phone's native SIM SMS inbox remains untouched.
+     * Returns the deleted entity so the UI can offer a 1-tap Undo snackbar.
+     */
+    suspend fun deleteSms(id: Long): PaymentSmsEntity? = withContext(Dispatchers.IO) {
+        ingestMutex.withLock {
+            val entity = dao.findById(id) ?: return@withLock null
+            val keys = DismissedSmsKey.buildEntities(entity.trxId, entity.rawSms)
+            if (keys.isNotEmpty()) {
+                dao.insertDismissed(keys)
+            }
+            dao.deleteById(id)
+            entity
+        }
+    }
 
-    suspend fun clearAllHistory() = dao.clearAll()
+    /**
+     * Restores a just-deleted record (Undo action) and removes its blocklist fingerprint.
+     */
+    suspend fun restoreDeletedSms(entity: PaymentSmsEntity): Boolean = withContext(Dispatchers.IO) {
+        ingestMutex.withLock {
+            val keys = DismissedSmsKey.buildKeys(entity.trxId, entity.rawSms)
+            if (keys.isNotEmpty()) {
+                dao.removeDismissed(keys)
+            }
+            if (entity.trxId.isNotBlank() && dao.findByTrxId(entity.trxId) != null) {
+                return@withLock false
+            }
+            dao.insert(entity.copy(id = 0))
+            true
+        }
+    }
+
+    /**
+     * Deletes all already-used/claimed transactions from OBS History and permanently
+     * blocklists them so auto-detect never adds old cleared payments back.
+     */
+    suspend fun clearUsedHistory(): Int = withContext(Dispatchers.IO) {
+        ingestMutex.withLock {
+            val used = dao.getAllUsedSnapshot()
+            if (used.isEmpty()) return@withLock 0
+            val now = System.currentTimeMillis()
+            val dismissed = used.flatMap { DismissedSmsKey.buildEntities(it.trxId, it.rawSms, now) }
+            if (dismissed.isNotEmpty()) {
+                dismissed.chunked(200).forEach { chunk -> dao.insertDismissed(chunk) }
+            }
+            dao.deleteAllUsed()
+        }
+    }
+
+    /**
+     * Clears all OBS local History records AND remembers their fingerprints in `dismissed_sms`
+     * so auto-detect does not immediately re-import the cleared SIM SMS messages.
+     */
+    suspend fun clearAllHistory() = withContext(Dispatchers.IO) {
+        ingestMutex.withLock {
+            val all = dao.getAllSnapshot()
+            if (all.isNotEmpty()) {
+                val now = System.currentTimeMillis()
+                val dismissed = all.flatMap { DismissedSmsKey.buildEntities(it.trxId, it.rawSms, now) }
+                if (dismissed.isNotEmpty()) {
+                    dismissed.chunked(200).forEach { chunk -> dao.insertDismissed(chunk) }
+                }
+            }
+            dao.clearAll()
+        }
+    }
+
+    /**
+     * Clears the permanent deleted-SMS blocklist if the user explicitly wants to allow
+     * previously deleted SIM SMS to be scanned again.
+     */
+    suspend fun resetDismissedBlocklist(): Int = withContext(Dispatchers.IO) {
+        ingestMutex.withLock {
+            dao.clearAllDismissed()
+        }
+    }
+
+    private suspend fun isDismissedByUser(trxId: String?, rawSms: String?): Boolean {
+        val keys = DismissedSmsKey.buildKeys(trxId, rawSms)
+        if (keys.isEmpty()) return false
+        return dao.isAnyDismissed(keys)
+    }
 
     suspend fun buildExportJson(): String = withContext(Dispatchers.IO) {
         val config = preferences.getConfigSnapshot()
