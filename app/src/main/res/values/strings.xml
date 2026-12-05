@@ -1,0 +1,203 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">OBS</string>
+    <string name="brand_subtitle">SMS Payment Gateway</string>
+    <string name="cd_obs_logo">OBS shield emblem</string>
+    <string name="cd_add_manual_sms">Add manual SMS</string>
+    <string name="cd_toggle_api_key">Toggle API key visibility</string>
+    <string name="cd_paste_clipboard">Paste from clipboard</string>
+    <string name="cd_copy_value">Copy to clipboard</string>
+    <string name="cd_delete_sms">Delete SMS record</string>
+    <string name="cd_sync_inbox">Sync SIM inbox</string>
+    <string name="cd_clear_search">Clear search query</string>
+    <string name="cd_back">Navigate back</string>
+
+    <!-- Navigation -->
+    <string name="nav_home">Home</string>
+    <string name="nav_history">History</string>
+    <string name="nav_verify">Verify</string>
+    <string name="nav_settings">Settings</string>
+
+    <!-- Permission Gate -->
+    <string name="perm_title">SMS Access Required</string>
+    <string name="perm_subtitle">Automated payment verification starts with local SMS reading.</string>
+    <string name="perm_disclosure_title">Why OBS needs SMS permissions</string>
+    <string name="perm_disclosure_body">OBS reads incoming payment alerts from bKash, Nagad, Rocket, and bank SMS locally on your device to extract transaction IDs and amounts, then forwards verified records exclusively over HTTPS to the webhook URL you configure.</string>
+    <string name="perm_bullet_read">Reads only enabled payment SMS providers</string>
+    <string name="perm_bullet_https">API key encrypted locally via Android Keystore</string>
+    <string name="perm_bullet_quiet">Silent background queue with no spam notifications</string>
+    <string name="perm_grant_cta">Grant SMS Permission</string>
+    <string name="perm_open_settings">Open App Settings</string>
+    <string name="perm_permanently_denied_note">SMS permission was blocked by system settings. Enable SMS in App Info to activate automatic reading.</string>
+    <string name="perm_system_shortcuts_label">Keep Background Sync Reliable</string>
+    <string name="perm_app_info">App Info</string>
+    <string name="perm_battery_opt">Battery Optimization</string>
+    <string name="perm_continue_manual">Continue in Manual Mode</string>
+
+    <!-- Welcome & Gateway Connect -->
+    <string name="welcome_headline">OBS</string>
+    <string name="welcome_desc">Connect your merchant webhook and secret API key to capture bKash, Nagad, Rocket, and bank payment SMS in real time with offline SQLite queueing.</string>
+    <string name="welcome_add_project">Add Project</string>
+    <string name="connect_title">Gateway Connect</string>
+    <string name="connect_new_project_title">New Project</string>
+    <string name="connect_subtitle">Connect your gateway to get started</string>
+    <string name="field_project_name">Project / Gateway Name</string>
+    <string name="hint_project_name">e.g., My Primary Gateway</string>
+    <string name="field_webhook_url">Public Webhook URL</string>
+    <string name="hint_webhook_url">https://yourserver.com/webhook</string>
+    <string name="field_secret_api_key">Secret API Key</string>
+    <string name="hint_secret_api_key">Enter secret API key</string>
+    <string name="section_select_sim">Select SIM</string>
+    <string name="sim_any">Any SIM</string>
+    <string name="sim_1">SIM 1</string>
+    <string name="sim_2">SIM 2</string>
+    <string name="section_provider_selection">Provider Selection</string>
+    <string name="section_provider_subtitle">Select SMS sources to capture and forward</string>
+    <string name="provider_bkash">bKash</string>
+    <string name="provider_nagad">Nagad</string>
+    <string name="provider_rocket">Rocket</string>
+    <string name="provider_other">Other SMS</string>
+    <string name="provider_all_sms">All SMS (incl. Other SMS)</string>
+    <string name="action_test_connection">Test Connection</string>
+    <string name="action_testing">Testing…</string>
+    <string name="action_save_and_connect">Save &amp; Connect</string>
+    <string name="action_connect_dashboard">Connect &amp; Enter Dashboard</string>
+    <string name="error_invalid_webhook">Enter a valid HTTPS webhook URL (https://…)</string>
+    <string name="error_empty_project_name">Enter a project or gateway name</string>
+    <string name="error_empty_api_key">Enter your secret API key</string>
+
+    <!-- Home -->
+    <string name="greeting_morning">Good morning</string>
+    <string name="greeting_afternoon">Good afternoon</string>
+    <string name="greeting_evening">Good evening</string>
+    <string name="greeting_night">Good evening</string>
+    <string name="status_online">Online</string>
+    <string name="status_offline">Offline</string>
+    <string name="gateway_status_online">SMS Gateway • Online</string>
+    <string name="gateway_status_offline">SMS Gateway • Offline</string>
+    <string name="card_todays_sms">Today\'s SMS</string>
+    <string name="card_unclaimed">Unclaimed / Unused</string>
+    <string name="card_unclaimed_sub">Awaiting claim</string>
+    <string name="card_total_received">Total Received</string>
+    <string name="card_total_received_sub">Verified &amp; claimed</string>
+    <string name="mode_exact">Exact</string>
+    <string name="mode_cumulative">Cumulative</string>
+    <string name="section_recent_sms">Recent Payment SMS</string>
+    <string name="empty_home_title">No payment SMS yet</string>
+    <string name="empty_home_body">Incoming bKash, Nagad, Rocket, and bank payment SMS will appear here automatically. You can also add one manually or inject a sample SMS.</string>
+    <string name="action_inject_sample">Inject Sample SMS</string>
+
+    <!-- History -->
+    <string name="history_title">History</string>
+    <string name="history_search_hint">Search TrxID, amount, or sender…</string>
+    <string name="filter_all">All</string>
+    <string name="filter_sim_sms">SIM SMS</string>
+    <string name="filter_unused_trx">Unused TrxID</string>
+    <string name="filter_used_trx">Used TrxID</string>
+    <string name="empty_history_title">No matching records</string>
+    <string name="empty_history_body">Try clearing your search or switching filter chips, or add a payment SMS manually.</string>
+    <string name="detail_title">Payment SMS Details</string>
+    <string name="detail_raw_sms">Full SMS Message</string>
+    <string name="detail_provider">Provider</string>
+    <string name="detail_amount">Amount</string>
+    <string name="detail_trx_id">Transaction ID</string>
+    <string name="detail_sender">Sender</string>
+    <string name="detail_sim_slot">SIM / Source</string>
+    <string name="detail_received_at">Received</string>
+    <string name="detail_sync_status">Webhook Sync</string>
+    <string name="detail_usage_state">One-Time Lock</string>
+    <string name="action_retry_sync">Retry Sync</string>
+    <string name="action_mark_used">Mark Used</string>
+    <string name="action_delete_sms">Delete SMS</string>
+    <string name="confirm_delete_title">Delete this SMS?</string>
+    <string name="confirm_delete_body">This removes the local record from your SQLite history permanently.</string>
+    <string name="action_delete">Delete</string>
+    <string name="action_cancel">Cancel</string>
+    <string name="status_unused">Unused</string>
+    <string name="status_used">Used</string>
+    <string name="status_synced">Synced</string>
+    <string name="status_failed">Failed</string>
+    <string name="status_pending">Queued</string>
+
+    <!-- Verify -->
+    <string name="verify_title">Verify TrxID</string>
+    <string name="verify_subtitle">One-time claim lock prevents duplicate or double-spent transaction IDs.</string>
+    <string name="verify_input_label">Transaction ID (TrxID)</string>
+    <string name="verify_input_hint">e.g., CG74K92MP1</string>
+    <string name="verify_provider_label">Provider Filter</string>
+    <string name="verify_check_and_mark">Check &amp; Mark Used</string>
+    <string name="verify_check_only">Check Only</string>
+    <string name="verify_lock_badge">One-Time TrxID Lock Active</string>
+    <string name="verify_quick_unused">Waiting to be claimed</string>
+
+    <!-- Settings -->
+    <string name="settings_title">Settings</string>
+    <string name="settings_gateway_api">Gateway &amp; API</string>
+    <string name="settings_reading_forward">Reading &amp; Auto-Forward</string>
+    <string name="settings_bkash_reader">bKash SIM SMS Reader</string>
+    <string name="settings_nagad_reader">Nagad SIM SMS Reader</string>
+    <string name="settings_rocket_reader">Rocket SIM SMS Reader</string>
+    <string name="settings_other_reader">All SMS (incl. Other SMS)</string>
+    <string name="settings_auto_forward">Auto-Forward</string>
+    <string name="settings_test_ping">Test Ping</string>
+    <string name="settings_save_changes">Save API Config</string>
+    <string name="settings_actions">Actions &amp; Demo Tools</string>
+    <string name="settings_add_manual">+ Add Manual SMS</string>
+    <string name="settings_duplicate_lock">Duplicate TrxID Lock</string>
+    <string name="settings_duplicate_lock_sub">Blocks duplicate incoming TrxIDs from double-counting</string>
+    <string name="settings_retry_failed">Retry Failed Sync</string>
+    <string name="settings_sync_inbox">Scan SIM Inbox</string>
+    <string name="settings_sample_injector">Demo / Sample SMS Injector</string>
+    <string name="settings_export_json">Export Logs (JSON)</string>
+    <string name="settings_clear_history">Clear History</string>
+    <string name="settings_danger_zone">Danger Zone</string>
+    <string name="settings_disconnect">Disconnect Gateway</string>
+    <string name="settings_appearance">Appearance &amp; App Logo</string>
+    <string name="settings_theme_label">App Color Theme</string>
+    <string name="settings_theme_sub">Changes full app UI &amp; animation — keeps your app icon unchanged</string>
+    <string name="settings_custom_studio_title">Custom Multi-Color Studio</string>
+    <string name="settings_custom_studio_sub">Mix 1, 2, 3, or up to 8 colors across the entire app</string>
+    <string name="settings_bg_anim_label">Background Animation</string>
+    <string name="settings_bg_anim_sub">Auto matches each theme (Green = Matrix rain) — or pick any style</string>
+    <string name="settings_logo_label">App Icon &amp; Logo (9 Designs)</string>
+    <string name="settings_logo_sub">Independent from theme — only changes when you pick one here</string>
+    <string name="studio_title">Custom Color Studio</string>
+    <string name="studio_subtitle">Combine 1 to 8 colors into a live flowing theme</string>
+    <string name="studio_dark_base">Dark Surface</string>
+    <string name="studio_light_base">Light Surface</string>
+    <string name="studio_selected_colors">Active Gradient Colors (%1$d/%2$d)</string>
+    <string name="studio_clear_extra">Keep 1</string>
+    <string name="studio_presets_label">Multi-Color Combos</string>
+    <string name="studio_swatches_label">Quick Swatches (Tap to Add / Remove)</string>
+    <string name="studio_custom_mixer">Custom Color Picker (HSV / Hex)</string>
+    <string name="studio_apply_cta">Apply Custom Multi-Color Theme</string>
+    <string name="settings_permissions_title">Permissions &amp; Required Setup</string>
+    <string name="settings_permissions_sub">Tap any item to grant or open Android App Info</string>
+    <string name="perm_item_sms_title">1. Allow SMS Access</string>
+    <string name="perm_item_sms_desc">Required to capture incoming bKash, Nagad, Rocket &amp; bank SMS</string>
+    <string name="perm_item_bg_title">2. Background &amp; Battery (Unrestricted)</string>
+    <string name="perm_item_bg_desc">Keeps silent SMS forwarding running without being killed</string>
+    <string name="perm_item_appinfo_title">3. Full App Info &amp; Restricted Settings</string>
+    <string name="perm_item_appinfo_desc">Open system App Info for autostart, data, or restricted SMS toggle</string>
+    <string name="perm_badge_allowed">Allowed</string>
+    <string name="perm_badge_enabled">Unrestricted</string>
+    <string name="perm_badge_needed">Turn On</string>
+    <string name="perm_badge_open">Open</string>
+    <string name="confirm_clear_title">Clear all SMS history?</string>
+    <string name="confirm_clear_body">Every stored transaction record and queued webhook item will be deleted from this device.</string>
+    <string name="confirm_disconnect_title">Disconnect gateway?</string>
+    <string name="confirm_disconnect_body">Your saved webhook URL and encrypted secret API key will be cleared and you will return to Gateway Connect.</string>
+    <string name="action_clear_all">Clear All</string>
+    <string name="action_disconnect">Disconnect</string>
+
+    <!-- Manual SMS Dialog -->
+    <string name="manual_sms_title">Add Payment SMS</string>
+    <string name="manual_tab_paste">Parse Raw SMS</string>
+    <string name="manual_tab_form">Manual Entry</string>
+    <string name="manual_raw_hint">Paste bKash, Nagad, Rocket, or Bank SMS text…</string>
+    <string name="manual_sender_hint">Sender (e.g., bKash, NAGAD, 16216)</string>
+    <string name="manual_amount_hint">Amount in Taka (e.g., 2500.00)</string>
+    <string name="manual_trx_hint">TrxID (e.g., CG74K92MP1)</string>
+    <string name="manual_save_cta">Save &amp; Forward</string>
+    <string name="manual_save_only_cta">Save to Queue</string>
+</resources>

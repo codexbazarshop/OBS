@@ -1,0 +1,6 @@
+{
+  "name": "OBS",
+  "description": "Fintech SMS payment gateway and one-time TrxID auto-verification app for bKash, Nagad, Rocket, and bank payment SMS with offline SQLite queueing and encrypted webhook forwarding.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
