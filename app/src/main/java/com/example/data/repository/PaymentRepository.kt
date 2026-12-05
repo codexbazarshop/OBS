@@ -4,12 +4,15 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.provider.Telephony
+import com.example.data.local.DeviceSmsReader
 import com.example.data.local.GatewayPreferences
 import com.example.data.local.PaymentSmsDao
 import com.example.data.local.PaymentSmsEntity
 import com.example.data.model.AppIconVariant
 import com.example.data.model.AppThemeColor
 import com.example.data.model.BackgroundAnimStyle
+import com.example.data.model.CustomBgMediaType
+import com.example.data.model.DeviceSmsThread
 import com.example.data.model.ExportBundle
 import com.example.data.model.ExportLogItem
 import com.example.data.model.GatewayConfig
@@ -44,6 +47,14 @@ data class RetryBatchSummary(
     val attempted: Int,
     val succeeded: Int,
     val failed: Int
+)
+
+data class ClaimSyncOutcome(
+    val attempted: Boolean,
+    val checkedCount: Int = 0,
+    val newlyClaimedCount: Int = 0,
+    val supported: Boolean = true,
+    val message: String = ""
 )
 
 class PaymentRepository(
@@ -88,6 +99,7 @@ class PaymentRepository(
 
     suspend fun setOnline(online: Boolean) = preferences.setOnline(online)
     suspend fun setAutoForward(enabled: Boolean) = preferences.setAutoForward(enabled)
+    suspend fun setAutoSyncUsedStatus(enabled: Boolean) = preferences.setAutoSyncUsedStatus(enabled)
     suspend fun setDuplicateTrxLock(enabled: Boolean) = preferences.setDuplicateTrxLock(enabled)
     suspend fun setSimSlot(slot: SimSlot) = preferences.setSimSlot(slot)
     suspend fun setProviderEnabled(
@@ -105,7 +117,41 @@ class PaymentRepository(
     suspend fun setCustomPalette(enabled: Boolean, isLight: Boolean, colorsHex: List<Long>) =
         preferences.setCustomPalette(enabled, isLight, colorsHex)
     suspend fun setBackgroundAnim(style: BackgroundAnimStyle) = preferences.setBackgroundAnim(style)
+    suspend fun setCustomLogoPath(path: String) = preferences.setCustomLogoPath(path)
+    suspend fun setCustomBackgroundMedia(path: String, type: CustomBgMediaType) =
+        preferences.setCustomBackgroundMedia(path, type)
+    suspend fun setCustomBgDim(dim: Float) = preferences.setCustomBgDim(dim)
     suspend fun disconnectGateway() = preferences.disconnectGateway()
+
+    suspend fun loadDeviceSmsThreads(maxMessages: Int = 600): List<DeviceSmsThread> =
+        DeviceSmsReader.loadThreads(context, maxMessages)
+
+    suspend fun importDeviceSmsMessage(
+        sender: String,
+        rawBody: String,
+        timestamp: Long,
+        simLabel: String?,
+        forwardNow: Boolean
+    ): SaveSmsOutcome = withContext(Dispatchers.IO) {
+        val parsed = SmsPaymentParser.parse(sender, rawBody, allowFallbackTrx = true)
+        if (parsed.amount <= 0.0) {
+            return@withContext SaveSmsOutcome.Ignored("No Taka amount detected in this SMS")
+        }
+        if (dao.existsExactMessage(parsed.sender, rawBody.trim(), timestamp)) {
+            return@withContext SaveSmsOutcome.DuplicateBlocked(parsed.trxId)
+        }
+        persistAndOptionallyForward(
+            provider = parsed.provider,
+            amount = parsed.amount,
+            trxId = parsed.trxId,
+            sender = parsed.sender,
+            rawSms = rawBody.trim(),
+            timestamp = timestamp,
+            simSlot = simLabel ?: "SIM Inbox",
+            source = SmsSource.SIM_SMS,
+            forwardNow = forwardNow
+        )
+    }
 
     suspend fun testConnection(webhookUrl: String, apiKey: String, projectName: String): WebhookResult {
         if (!hasActiveNetwork()) {
@@ -385,6 +431,88 @@ class PaymentRepository(
         updated
     }
 
+    /**
+     * Asks the connected website webhook (`event = "sync_status"`) which of OBS's
+     * currently unused/unclaimed TrxIDs have already been used/claimed by customers,
+     * and atomically flips them to `isUsed = true` in local Room SQLite.
+     */
+    suspend fun syncClaimedStatusFromServer(): ClaimSyncOutcome = withContext(Dispatchers.IO) {
+        val config = preferences.getConfigSnapshot()
+        if (!config.isConfigured || !webhookClient.isValidHttpsUrl(config.webhookUrl)) {
+            return@withContext ClaimSyncOutcome(
+                attempted = false,
+                message = "Webhook URL is not configured"
+            )
+        }
+        if (!hasActiveNetwork()) {
+            return@withContext ClaimSyncOutcome(
+                attempted = false,
+                message = "Device is offline"
+            )
+        }
+        val unusedTrx = dao.getUnusedTrxIds(limit = 200)
+            .map { it.trim().uppercase(Locale.ROOT) }
+            .filter { it.isNotEmpty() && it != "N/A" }
+            .distinct()
+
+        if (unusedTrx.isEmpty()) {
+            return@withContext ClaimSyncOutcome(
+                attempted = false,
+                checkedCount = 0,
+                newlyClaimedCount = 0,
+                supported = true,
+                message = "All payments are already claimed"
+            )
+        }
+
+        val http = webhookClient.syncClaimedStatuses(
+            webhookUrl = config.webhookUrl,
+            apiKey = config.secretApiKey,
+            projectName = config.projectName,
+            trxIds = unusedTrx
+        )
+
+        if (!http.success) {
+            return@withContext ClaimSyncOutcome(
+                attempted = true,
+                checkedCount = unusedTrx.size,
+                supported = http.supported,
+                message = http.message
+            )
+        }
+
+        if (!http.supported) {
+            return@withContext ClaimSyncOutcome(
+                attempted = true,
+                checkedCount = unusedTrx.size,
+                supported = false,
+                message = http.message
+            )
+        }
+
+        val usedList = http.usedTrxIds.toList()
+        val updatedCount = if (usedList.isNotEmpty()) {
+            dao.markManyUsedByTrxIds(
+                upperTrxIds = usedList,
+                usedAt = System.currentTimeMillis()
+            )
+        } else {
+            0
+        }
+
+        ClaimSyncOutcome(
+            attempted = true,
+            checkedCount = unusedTrx.size,
+            newlyClaimedCount = updatedCount,
+            supported = true,
+            message = if (updatedCount > 0) {
+                "Auto-claimed $updatedCount payment${if (updatedCount == 1) "" else "s"} from website"
+            } else {
+                "Checked ${unusedTrx.size} unclaimed — none used yet"
+            }
+        )
+    }
+
     suspend fun deleteSms(id: Long) = dao.deleteById(id)
 
     suspend fun clearAllHistory() = dao.clearAll()
@@ -512,6 +640,9 @@ class PaymentRepository(
             message = result.message,
             retryCount = if (result.success) entity.retryCount else entity.retryCount + 1
         )
+        if (result.success && result.alreadyUsedOnServer && !entity.isUsed) {
+            dao.markUsedAtomic(entity.id, System.currentTimeMillis())
+        }
         return result
     }
 

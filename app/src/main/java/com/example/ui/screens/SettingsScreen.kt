@@ -74,11 +74,14 @@ import com.example.R
 import com.example.data.model.AppIconVariant
 import com.example.data.model.AppThemeColor
 import com.example.data.model.BackgroundAnimStyle
+import com.example.data.model.CustomBgMediaType
 import com.example.data.model.PaymentProvider
 import com.example.data.model.SimSlot
 import com.example.ui.components.CirclePlusButton
 import com.example.ui.components.ConfirmActionDialog
+import com.example.ui.components.CustomBackgroundMediaPanel
 import com.example.ui.components.CustomColorStudioSheet
+import com.example.ui.components.CustomLogoUploadPanel
 import com.example.ui.components.ObsBrandEmblem
 import com.example.ui.components.ObsDangerButton
 import com.example.ui.components.ObsDashedActionButton
@@ -102,14 +105,24 @@ fun SettingsScreen(
     onSelectIconColor: (AppIconVariant) -> Unit,
     onUpdateCustomPalette: (enabled: Boolean, isLight: Boolean, colorsHex: List<Long>) -> Unit,
     onSelectBackgroundAnim: (BackgroundAnimStyle) -> Unit,
+    isProcessingMedia: Boolean,
+    onUploadCustomLogo: () -> Unit,
+    onPinCustomLogoShortcut: () -> Unit,
+    onClearCustomLogo: () -> Unit,
+    onUploadCustomBgImageGif: () -> Unit,
+    onUploadCustomBgVideo: () -> Unit,
+    onChangeCustomBgDim: (Float) -> Unit,
+    onClearCustomBg: () -> Unit,
     onToggleBkash: (Boolean) -> Unit,
     onToggleNagad: (Boolean) -> Unit,
     onToggleRocket: (Boolean) -> Unit,
     onToggleAllSms: (Boolean) -> Unit,
     onToggleAutoForward: (Boolean) -> Unit,
+    onToggleAutoSyncUsed: (Boolean) -> Unit,
     onSelectSimSlot: (SimSlot) -> Unit,
     onToggleDuplicateLock: (Boolean) -> Unit,
     onRetryFailedSync: () -> Unit,
+    onSyncUsedStatus: () -> Unit,
     onScanSimInbox: () -> Unit,
     onRequestSmsPermission: () -> Unit,
     onInjectSampleSms: (PaymentProvider?) -> Unit,
@@ -455,7 +468,11 @@ fun SettingsScreen(
                             )
                             Spacer(modifier = Modifier.width(4.dp))
                             Text(
-                                text = obs.resolvedAnimStyle.label,
+                                text = if (state.config.customBgType != CustomBgMediaType.NONE && state.config.customBgPath.isNotBlank()) {
+                                    state.config.customBgType.label
+                                } else {
+                                    obs.resolvedAnimStyle.label
+                                },
                                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                                 color = obs.cyanGlow
                             )
@@ -463,6 +480,8 @@ fun SettingsScreen(
                     }
                 }
                 Spacer(modifier = Modifier.height(10.dp))
+                val hasCustomBgMedia = state.config.customBgType != CustomBgMediaType.NONE &&
+                    state.config.customBgPath.isNotBlank()
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(7.dp),
                     modifier = Modifier
@@ -470,7 +489,7 @@ fun SettingsScreen(
                         .horizontalScroll(rememberScrollState())
                 ) {
                     BackgroundAnimStyle.entries.forEach { style ->
-                        val active = state.config.backgroundAnim == style
+                        val active = !hasCustomBgMedia && state.config.backgroundAnim == style
                         Surface(
                             onClick = { onSelectBackgroundAnim(style) },
                             shape = RoundedCornerShape(12.dp),
@@ -500,12 +519,25 @@ fun SettingsScreen(
                     }
                 }
 
+                Spacer(modifier = Modifier.height(12.dp))
+                CustomBackgroundMediaPanel(
+                    activeType = state.config.customBgType,
+                    hasActiveFile = state.config.customBgPath.isNotBlank(),
+                    dimAlpha = state.config.customBgDim,
+                    isBusy = isProcessingMedia,
+                    onPickImageOrGif = onUploadCustomBgImageGif,
+                    onPickVideo = onUploadCustomBgVideo,
+                    onDimChange = onChangeCustomBgDim,
+                    onClearCustomBg = onClearCustomBg
+                )
+
                 HorizontalDivider(
                     color = obs.borderMuted.copy(alpha = 0.7f),
                     modifier = Modifier.padding(vertical = 14.dp)
                 )
 
-                // Independent 9-Icon Launcher & In-App Logo Grid (never changed unless tapped here)
+                // Independent 9-Icon Launcher & Custom Uploaded Photo Logo
+                val hasCustomLogo = state.config.customLogoPath.isNotBlank()
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -526,17 +558,30 @@ fun SettingsScreen(
                     Surface(
                         shape = RoundedCornerShape(12.dp),
                         color = obs.inputFill,
-                        border = BorderStroke(0.75.dp, Color(state.config.iconColor.ringHex).copy(alpha = 0.6f))
+                        border = BorderStroke(
+                            0.75.dp,
+                            (if (hasCustomLogo) obs.cyanGlow else Color(state.config.iconColor.ringHex)).copy(alpha = 0.6f)
+                        )
                     ) {
                         Text(
-                            text = state.config.iconColor.logoTitle,
+                            text = if (hasCustomLogo) "Custom" else state.config.iconColor.logoTitle,
                             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                            color = Color(state.config.iconColor.ringHex),
+                            color = if (hasCustomLogo) obs.cyanGlow else Color(state.config.iconColor.ringHex),
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                         )
                     }
                 }
                 Spacer(modifier = Modifier.height(12.dp))
+
+                CustomLogoUploadPanel(
+                    customLogoPath = state.config.customLogoPath,
+                    isBusy = isProcessingMedia,
+                    onUploadLogo = onUploadCustomLogo,
+                    onPinShortcut = onPinCustomLogoShortcut,
+                    onClearLogo = onClearCustomLogo
+                )
+
+                Spacer(modifier = Modifier.height(10.dp))
 
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     AppIconVariant.entries.chunked(3).forEach { rowIcons ->
@@ -545,7 +590,7 @@ fun SettingsScreen(
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             rowIcons.forEach { variant ->
-                                val selected = state.config.iconColor == variant
+                                val selected = !hasCustomLogo && state.config.iconColor == variant
                                 LogoVariantPickerItem(
                                     variant = variant,
                                     selected = selected,
@@ -607,6 +652,40 @@ fun SettingsScreen(
                     onCheckedChange = onToggleAutoForward,
                     testTag = "switch_auto_forward"
                 )
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable { onToggleAutoSyncUsed(!state.config.autoSyncUsedStatus) }
+                        .padding(vertical = 6.dp)
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = stringResource(R.string.settings_auto_sync_used),
+                            style = MaterialTheme.typography.bodyLarge.copy(fontSize = 14.5.sp),
+                            color = obs.textPrimary
+                        )
+                        Text(
+                            text = stringResource(R.string.settings_auto_sync_used_sub),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = obs.textMuted
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = if (state.config.autoSyncUsedStatus) "ON" else "OFF",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (state.config.autoSyncUsedStatus) obs.cyanGlow else obs.textMuted
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    ObsSwitch(
+                        checked = state.config.autoSyncUsedStatus,
+                        onCheckedChange = onToggleAutoSyncUsed,
+                        modifier = Modifier.testTag("switch_auto_sync_used")
+                    )
+                }
 
                 Spacer(modifier = Modifier.height(8.dp))
                 Text(
@@ -733,6 +812,27 @@ fun SettingsScreen(
                     color = obs.borderMuted.copy(alpha = 0.7f),
                     modifier = Modifier.padding(vertical = 10.dp)
                 )
+
+                SettingsActionTile(
+                    icon = Icons.Rounded.Sync,
+                    title = if (state.isSyncingClaims) {
+                        "Checking website status…"
+                    } else {
+                        stringResource(R.string.settings_sync_used_now)
+                    },
+                    subtitle = run {
+                        val unusedTotal = state.allPayments.count { !it.isUsed }
+                        val lastLabel = state.lastClaimSyncAt?.let { ts ->
+                            val fmt = java.text.SimpleDateFormat("hh:mm:ss a", java.util.Locale.US)
+                            " • Last: ${fmt.format(java.util.Date(ts))}"
+                        }.orEmpty()
+                        "$unusedTotal unclaimed locally$lastLabel"
+                    },
+                    onClick = { if (!state.isSyncingClaims) onSyncUsedStatus() },
+                    testTag = "settings_sync_used_now_button"
+                )
+
+                Spacer(modifier = Modifier.height(8.dp))
 
                 SettingsActionTile(
                     icon = Icons.Rounded.Science,

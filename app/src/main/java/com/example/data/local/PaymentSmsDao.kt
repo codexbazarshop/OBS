@@ -35,8 +35,14 @@ interface PaymentSmsDao {
     @Query("UPDATE payment_sms SET syncStatusCode = :statusCode, syncMessage = :message, retryCount = :retryCount WHERE id = :id")
     suspend fun updateSyncStatus(id: Long, statusCode: String, message: String?, retryCount: Int)
 
+    @Query("SELECT trxId FROM payment_sms WHERE isUsed = 0 AND TRIM(trxId) != '' AND UPPER(trxId) != 'N/A' ORDER BY timestamp DESC LIMIT :limit")
+    suspend fun getUnusedTrxIds(limit: Int = 200): List<String>
+
     @Query("UPDATE payment_sms SET isUsed = 1, usedAt = :usedAt WHERE id = :id AND isUsed = 0")
     suspend fun markUsedAtomic(id: Long, usedAt: Long): Int
+
+    @Query("UPDATE payment_sms SET isUsed = 1, usedAt = :usedAt WHERE isUsed = 0 AND UPPER(TRIM(trxId)) IN (:upperTrxIds)")
+    suspend fun markManyUsedByTrxIds(upperTrxIds: List<String>, usedAt: Long): Int
 
     @Query("DELETE FROM payment_sms WHERE id = :id")
     suspend fun deleteById(id: Long)

@@ -25,6 +25,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SimCardDownload
+import androidx.compose.material.icons.rounded.Sms
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -34,9 +35,11 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -48,15 +51,21 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.local.PaymentSmsEntity
+import com.example.data.model.DeviceSmsMessage
 import com.example.data.model.HistoryFilter
+import com.example.data.model.PaymentProvider
+import com.example.data.model.SmsBoxFilter
 import com.example.data.model.SmsSource
 import com.example.ui.components.CirclePlusButton
 import com.example.ui.components.ConfirmActionDialog
+import com.example.ui.components.DeviceSmsInboxList
+import com.example.ui.components.DeviceSmsThreadDetailView
 import com.example.ui.components.ObsBrandEmblem
 import com.example.ui.components.ObsGlassCard
 import com.example.ui.components.PaymentSmsRowCard
 import com.example.ui.theme.LocalObsColors
 import com.example.ui.viewmodel.ObsUiState
+import com.example.ui.viewmodel.isMoneyPaymentRecord
 
 @Composable
 fun HistoryScreen(
@@ -64,6 +73,11 @@ fun HistoryScreen(
     hasSmsPermission: Boolean,
     onQueryChange: (String) -> Unit,
     onFilterChange: (HistoryFilter) -> Unit,
+    onSelectSmsBoxFilter: (SmsBoxFilter) -> Unit,
+    onRefreshDeviceSms: () -> Unit,
+    onRequestSmsPermission: () -> Unit,
+    onImportDeviceSms: (DeviceSmsMessage) -> Unit,
+    onCopiedMessage: (String) -> Unit,
     onAddManualSms: () -> Unit,
     onScanSimInbox: () -> Unit,
     onOpenRecordDetail: (Long) -> Unit,
@@ -72,6 +86,38 @@ fun HistoryScreen(
 ) {
     val obs = LocalObsColors.current
     var pendingDelete by remember { mutableStateOf<PaymentSmsEntity?>(null) }
+    var openThreadKey by rememberSaveable { mutableStateOf<String?>(null) }
+
+    // Automatically load device SIM SMS threads when user visits SMS tab (or once permission is granted)
+    LaunchedEffect(state.historyFilter, hasSmsPermission) {
+        if (state.historyFilter == HistoryFilter.SMS && hasSmsPermission && !state.hasLoadedDeviceSms && !state.isLoadingDeviceSms) {
+            onRefreshDeviceSms()
+        }
+        if (state.historyFilter != HistoryFilter.SMS && openThreadKey != null) {
+            openThreadKey = null
+        }
+    }
+
+    val activeThread = remember(openThreadKey, state.allDeviceSmsThreads) {
+        openThreadKey?.let { key -> state.allDeviceSmsThreads.firstOrNull { it.threadKey == key } }
+    }
+
+    // Full-screen native Messages-style chat thread view when user taps an SMS conversation
+    if (state.historyFilter == HistoryFilter.SMS && activeThread != null) {
+        DeviceSmsThreadDetailView(
+            thread = activeThread,
+            onBack = { openThreadKey = null },
+            onCopiedMessage = onCopiedMessage,
+            onImportPaymentSms = onImportDeviceSms,
+            modifier = modifier.fillMaxSize()
+        )
+        return
+    }
+
+    val isSmsTab = state.historyFilter == HistoryFilter.SMS
+    val moneyPaymentsCount = remember(state.allPayments) {
+        state.allPayments.count { it.isMoneyPaymentRecord() }
+    }
 
     Column(
         modifier = modifier
@@ -88,12 +134,17 @@ fun HistoryScreen(
             Spacer(modifier = Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = stringResource(R.string.history_title),
+                    text = if (isSmsTab) stringResource(R.string.history_sms_title) else stringResource(R.string.history_title),
                     style = MaterialTheme.typography.headlineMedium,
                     color = obs.textPrimary
                 )
                 Text(
-                    text = "${state.allPayments.size} stored in SQLite",
+                    text = if (isSmsTab) {
+                        if (state.totalDeviceSmsCount > 0) "${state.totalDeviceSmsCount} SIM SMS • ${state.allDeviceSmsThreads.size} senders"
+                        else stringResource(R.string.history_sms_header_sub)
+                    } else {
+                        "$moneyPaymentsCount payment records"
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = obs.textMuted
                 )
@@ -134,14 +185,16 @@ fun HistoryScreen(
 
         Spacer(modifier = Modifier.height(14.dp))
 
-        // Search Bar with subtle cyan border matching mockup
+        // Search Bar (searches either payment transactions OR all device SIM SMS threads/messages)
         OutlinedTextField(
             value = state.historyQuery,
             onValueChange = onQueryChange,
             singleLine = true,
             placeholder = {
                 Text(
-                    text = stringResource(R.string.history_search_hint),
+                    text = stringResource(
+                        if (isSmsTab) R.string.history_sms_search_hint else R.string.history_search_hint
+                    ),
                     style = MaterialTheme.typography.bodyMedium,
                     color = obs.textMuted
                 )
@@ -185,18 +238,22 @@ fun HistoryScreen(
 
         Spacer(modifier = Modifier.height(12.dp))
 
-        // Filter Chips: All, SIM SMS, Unused TrxID, Used TrxID
+        // Filter Chips: All (money only), SMS (all phone SIM SMS), bKash, Nagad, Rocket, Unused, Used, SIM Paid
         LazyRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier.fillMaxWidth()
         ) {
             items(HistoryFilter.entries, key = { it.name }) { filter ->
                 val selected = state.historyFilter == filter
-                val count = when (filter) {
-                    HistoryFilter.ALL -> state.allPayments.size
-                    HistoryFilter.SIM_SMS -> state.allPayments.count { it.source == SmsSource.SIM_SMS }
-                    HistoryFilter.UNUSED -> state.allPayments.count { !it.isUsed }
-                    HistoryFilter.USED -> state.allPayments.count { it.isUsed }
+                val count: Int? = when (filter) {
+                    HistoryFilter.ALL -> moneyPaymentsCount
+                    HistoryFilter.SMS -> if (state.hasLoadedDeviceSms) state.allDeviceSmsThreads.size else null
+                    HistoryFilter.BKASH -> state.allPayments.count { it.provider == PaymentProvider.BKASH && it.amount > 0.0 }
+                    HistoryFilter.NAGAD -> state.allPayments.count { it.provider == PaymentProvider.NAGAD && it.amount > 0.0 }
+                    HistoryFilter.ROCKET -> state.allPayments.count { it.provider == PaymentProvider.ROCKET && it.amount > 0.0 }
+                    HistoryFilter.UNUSED -> state.allPayments.count { it.isMoneyPaymentRecord() && !it.isUsed }
+                    HistoryFilter.USED -> state.allPayments.count { it.isMoneyPaymentRecord() && it.isUsed }
+                    HistoryFilter.SIM_SMS -> state.allPayments.count { it.source == SmsSource.SIM_SMS && it.isMoneyPaymentRecord() }
                 }
                 Surface(
                     onClick = { onFilterChange(filter) },
@@ -214,18 +271,29 @@ fun HistoryScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier.padding(horizontal = 14.dp)
                     ) {
+                        if (filter == HistoryFilter.SMS) {
+                            Icon(
+                                imageVector = Icons.Rounded.Sms,
+                                contentDescription = null,
+                                tint = if (selected) obs.cyanGlow else obs.textSecondary,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Spacer(modifier = Modifier.width(5.dp))
+                        }
                         Text(
                             text = filter.label,
                             style = MaterialTheme.typography.labelMedium,
                             color = if (selected) obs.cyanGlow else obs.textSecondary,
                             maxLines = 1
                         )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = count.toString(),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (selected) obs.textPrimary else obs.textMuted
-                        )
+                        if (count != null) {
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = count.toString(),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (selected) obs.textPrimary else obs.textMuted
+                            )
+                        }
                     }
                 }
             }
@@ -233,8 +301,24 @@ fun HistoryScreen(
 
         Spacer(modifier = Modifier.height(12.dp))
 
-        // Transaction List
-        if (state.historyFilteredPayments.isEmpty()) {
+        if (isSmsTab) {
+            DeviceSmsInboxList(
+                threads = state.filteredDeviceSmsThreads,
+                allThreadsCount = state.allDeviceSmsThreads.size,
+                totalMessageCount = state.totalDeviceSmsCount,
+                hasDualSim = state.hasDualSimSms,
+                boxFilter = state.smsBoxFilter,
+                isLoading = state.isLoadingDeviceSms,
+                hasSmsPermission = hasSmsPermission,
+                onSelectBoxFilter = onSelectSmsBoxFilter,
+                onRefresh = onRefreshDeviceSms,
+                onRequestSmsPermission = onRequestSmsPermission,
+                onOpenThread = { thread -> openThreadKey = thread.threadKey },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+            )
+        } else if (state.historyFilteredPayments.isEmpty()) {
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier

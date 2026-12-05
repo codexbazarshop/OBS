@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import android.graphics.BitmapFactory
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -9,12 +10,16 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
@@ -24,6 +29,9 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.model.AppIconVariant
 import com.example.ui.theme.LocalObsColors
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.File
 
 @DrawableRes
 fun AppIconVariant.logoDrawableRes(): Int = when (this) {
@@ -51,19 +59,40 @@ private fun AppIconVariant.logoZoomScale(): Float = when (this) {
 }
 
 /**
- * Circular OBS brand emblem — renders any of the 9 unique geometric logo designs
- * independently of the active app color theme.
+ * Circular OBS brand emblem — displays the user's custom uploaded logo photo when set,
+ * or any of the 9 unique built-in geometric logo designs independently of the app color theme.
  */
 @Composable
 fun ObsBrandEmblem(
     size: Dp = 44.dp,
     modifier: Modifier = Modifier,
     showOuterGlow: Boolean = true,
-    iconColorOverride: AppIconVariant? = null
+    iconColorOverride: AppIconVariant? = null,
+    customLogoPathOverride: String? = null
 ) {
     val obs = LocalObsColors.current
     val resolvedIcon = iconColorOverride ?: obs.iconColor
-    val ringColors = if (iconColorOverride == null && obs.useCustomColors && obs.accentStops.size >= 2) {
+    val effectiveCustomPath = when {
+        customLogoPathOverride != null -> customLogoPathOverride
+        iconColorOverride != null -> ""
+        else -> obs.customLogoPath
+    }
+
+    val customBitmap by produceState<ImageBitmap?>(initialValue = null, key1 = effectiveCustomPath) {
+        value = if (effectiveCustomPath.isBlank()) {
+            null
+        } else {
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    val file = File(effectiveCustomPath)
+                    if (!file.exists()) return@runCatching null
+                    BitmapFactory.decodeFile(file.absolutePath)?.asImageBitmap()
+                }.getOrNull()
+            }
+        }
+    }
+
+    val ringColors = if (iconColorOverride == null && (obs.useCustomColors || customBitmap != null) && obs.accentStops.size >= 2) {
         obs.accentStops
     } else {
         val c = Color(resolvedIcon.ringHex)
@@ -104,16 +133,26 @@ fun ObsBrandEmblem(
                 shape = CircleShape
             )
     ) {
-        Image(
-            painter = painterResource(id = resolvedIcon.logoDrawableRes()),
-            contentDescription = stringResource(R.string.cd_obs_logo),
-            contentScale = ContentScale.Crop,
-            modifier = Modifier
-                .fillMaxSize()
-                .graphicsLayer(
-                    scaleX = zoom,
-                    scaleY = zoom
-                )
-        )
+        val userImg = customBitmap
+        if (userImg != null) {
+            Image(
+                bitmap = userImg,
+                contentDescription = stringResource(R.string.cd_obs_logo),
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        } else {
+            Image(
+                painter = painterResource(id = resolvedIcon.logoDrawableRes()),
+                contentDescription = stringResource(R.string.cd_obs_logo),
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer(
+                        scaleX = zoom,
+                        scaleY = zoom
+                    )
+            )
+        }
     }
 }

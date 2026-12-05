@@ -16,8 +16,8 @@ android {
     applicationId = "com.aistudio.obsgateway.qvxkrm"
     minSdk = 24
     targetSdk = 36
-    versionCode = 1
-    versionName = "v.1.c.n.z"
+    versionCode = 2
+    versionName = "v.2.c.n.z"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

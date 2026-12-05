@@ -119,11 +119,27 @@ enum class TimeFilter(val label: String) {
     ALL_TIME("All Time")
 }
 
+enum class CustomBgMediaType(val code: String, val label: String) {
+    NONE("none", "Animation"),
+    IMAGE("image", "Photo"),
+    GIF("gif", "GIF"),
+    VIDEO("video", "Video");
+
+    companion object {
+        fun fromCode(code: String?): CustomBgMediaType =
+            entries.firstOrNull { it.code.equals(code, ignoreCase = true) } ?: NONE
+    }
+}
+
 enum class HistoryFilter(val label: String) {
     ALL("All"),
-    SIM_SMS("SIM SMS"),
+    SMS("SMS"),
+    BKASH("bKash"),
+    NAGAD("Nagad"),
+    ROCKET("Rocket"),
     UNUSED("Unused TrxID"),
-    USED("Used TrxID")
+    USED("Used TrxID"),
+    SIM_SMS("SIM Paid")
 }
 
 data class GatewayConfig(
@@ -137,6 +153,7 @@ data class GatewayConfig(
     val enableAllSms: Boolean = true,
     val isOnline: Boolean = true,
     val autoForward: Boolean = true,
+    val autoSyncUsedStatus: Boolean = true,
     val duplicateTrxLock: Boolean = true,
     val isConfigured: Boolean = false,
     val themeColor: AppThemeColor = AppThemeColor.BLUE,
@@ -144,7 +161,11 @@ data class GatewayConfig(
     val useCustomColors: Boolean = false,
     val customIsLight: Boolean = false,
     val customColorsHex: List<Long> = DEFAULT_CUSTOM_COLORS,
-    val backgroundAnim: BackgroundAnimStyle = BackgroundAnimStyle.AUTO
+    val backgroundAnim: BackgroundAnimStyle = BackgroundAnimStyle.AUTO,
+    val customLogoPath: String = "",
+    val customBgPath: String = "",
+    val customBgType: CustomBgMediaType = CustomBgMediaType.NONE,
+    val customBgDim: Float = 0.56f
 ) {
     fun isProviderEnabled(provider: PaymentProvider): Boolean = when (provider) {
         PaymentProvider.BKASH -> enableBkash || enableAllSms

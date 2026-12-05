@@ -6,11 +6,13 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
+import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.data.model.AppIconVariant
 import com.example.data.model.AppThemeColor
 import com.example.data.model.BackgroundAnimStyle
+import com.example.data.model.CustomBgMediaType
 import com.example.data.model.GatewayConfig
 import com.example.data.model.SimSlot
 import kotlinx.coroutines.flow.Flow
@@ -36,6 +38,7 @@ class GatewayPreferences(private val context: Context) {
         val ENABLE_ALL_SMS = booleanPreferencesKey("enable_all_sms")
         val IS_ONLINE = booleanPreferencesKey("is_online")
         val AUTO_FORWARD = booleanPreferencesKey("auto_forward")
+        val AUTO_SYNC_USED_STATUS = booleanPreferencesKey("auto_sync_used_status")
         val DUPLICATE_TRX_LOCK = booleanPreferencesKey("duplicate_trx_lock")
         val IS_CONFIGURED = booleanPreferencesKey("is_configured")
         val MANUAL_MODE_BYPASS = booleanPreferencesKey("manual_mode_bypass")
@@ -45,6 +48,10 @@ class GatewayPreferences(private val context: Context) {
         val CUSTOM_IS_LIGHT = booleanPreferencesKey("custom_is_light")
         val CUSTOM_COLORS_CSV = stringPreferencesKey("custom_colors_csv")
         val BACKGROUND_ANIM = stringPreferencesKey("background_anim")
+        val CUSTOM_LOGO_PATH = stringPreferencesKey("custom_logo_path")
+        val CUSTOM_BG_PATH = stringPreferencesKey("custom_bg_path")
+        val CUSTOM_BG_TYPE = stringPreferencesKey("custom_bg_type")
+        val CUSTOM_BG_DIM = floatPreferencesKey("custom_bg_dim")
     }
 
     val configFlow: Flow<GatewayConfig> = context.gatewayDataStore.data
@@ -109,6 +116,10 @@ class GatewayPreferences(private val context: Context) {
         context.gatewayDataStore.edit { it[Keys.AUTO_FORWARD] = enabled }
     }
 
+    suspend fun setAutoSyncUsedStatus(enabled: Boolean) {
+        context.gatewayDataStore.edit { it[Keys.AUTO_SYNC_USED_STATUS] = enabled }
+    }
+
     suspend fun setDuplicateTrxLock(enabled: Boolean) {
         context.gatewayDataStore.edit { it[Keys.DUPLICATE_TRX_LOCK] = enabled }
     }
@@ -168,6 +179,31 @@ class GatewayPreferences(private val context: Context) {
         }
     }
 
+    suspend fun setCustomLogoPath(path: String) {
+        context.gatewayDataStore.edit { prefs ->
+            if (path.isBlank()) prefs.remove(Keys.CUSTOM_LOGO_PATH)
+            else prefs[Keys.CUSTOM_LOGO_PATH] = path
+        }
+    }
+
+    suspend fun setCustomBackgroundMedia(path: String, type: CustomBgMediaType) {
+        context.gatewayDataStore.edit { prefs ->
+            if (path.isBlank() || type == CustomBgMediaType.NONE) {
+                prefs.remove(Keys.CUSTOM_BG_PATH)
+                prefs[Keys.CUSTOM_BG_TYPE] = CustomBgMediaType.NONE.code
+            } else {
+                prefs[Keys.CUSTOM_BG_PATH] = path
+                prefs[Keys.CUSTOM_BG_TYPE] = type.code
+            }
+        }
+    }
+
+    suspend fun setCustomBgDim(dim: Float) {
+        context.gatewayDataStore.edit { prefs ->
+            prefs[Keys.CUSTOM_BG_DIM] = dim.coerceIn(0.15f, 0.85f)
+        }
+    }
+
     suspend fun disconnectGateway() {
         context.gatewayDataStore.edit { prefs ->
             prefs.remove(Keys.PROJECT_NAME)
@@ -197,6 +233,7 @@ class GatewayPreferences(private val context: Context) {
             enableAllSms = this[Keys.ENABLE_ALL_SMS] ?: true,
             isOnline = this[Keys.IS_ONLINE] ?: true,
             autoForward = this[Keys.AUTO_FORWARD] ?: true,
+            autoSyncUsedStatus = this[Keys.AUTO_SYNC_USED_STATUS] ?: true,
             duplicateTrxLock = this[Keys.DUPLICATE_TRX_LOCK] ?: true,
             isConfigured = this[Keys.IS_CONFIGURED] ?: false,
             themeColor = AppThemeColor.fromCode(this[Keys.THEME_COLOR]),
@@ -204,7 +241,11 @@ class GatewayPreferences(private val context: Context) {
             useCustomColors = this[Keys.USE_CUSTOM_COLORS] ?: false,
             customIsLight = this[Keys.CUSTOM_IS_LIGHT] ?: false,
             customColorsHex = parsedCustom,
-            backgroundAnim = BackgroundAnimStyle.fromCode(this[Keys.BACKGROUND_ANIM])
+            backgroundAnim = BackgroundAnimStyle.fromCode(this[Keys.BACKGROUND_ANIM]),
+            customLogoPath = this[Keys.CUSTOM_LOGO_PATH].orEmpty(),
+            customBgPath = this[Keys.CUSTOM_BG_PATH].orEmpty(),
+            customBgType = CustomBgMediaType.fromCode(this[Keys.CUSTOM_BG_TYPE]),
+            customBgDim = (this[Keys.CUSTOM_BG_DIM] ?: 0.56f).coerceIn(0.15f, 0.85f)
         )
     }
 }

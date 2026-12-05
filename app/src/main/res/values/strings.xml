@@ -9,7 +9,9 @@
     <string name="cd_copy_value">Copy to clipboard</string>
     <string name="cd_delete_sms">Delete SMS record</string>
     <string name="cd_sync_inbox">Sync SIM inbox</string>
+    <string name="cd_sync_used_status">Sync used status from website</string>
     <string name="cd_clear_search">Clear search query</string>
+    <string name="cd_refresh_sms_inbox">Refresh SIM SMS inbox</string>
     <string name="cd_back">Navigate back</string>
 
     <!-- Navigation -->
@@ -86,16 +88,27 @@
     <string name="empty_home_title">No payment SMS yet</string>
     <string name="empty_home_body">Incoming bKash, Nagad, Rocket, and bank payment SMS will appear here automatically. You can also add one manually or inject a sample SMS.</string>
     <string name="action_inject_sample">Inject Sample SMS</string>
+    <string name="action_sync_used_short">Sync Used</string>
 
     <!-- History -->
     <string name="history_title">History</string>
+    <string name="history_sms_title">SIM Messages</string>
+    <string name="history_sms_header_sub">All SIM card SMS on this device</string>
     <string name="history_search_hint">Search TrxID, amount, or sender…</string>
+    <string name="history_sms_search_hint">Search sender, number, or message…</string>
     <string name="filter_all">All</string>
     <string name="filter_sim_sms">SIM SMS</string>
     <string name="filter_unused_trx">Unused TrxID</string>
     <string name="filter_used_trx">Used TrxID</string>
     <string name="empty_history_title">No matching records</string>
     <string name="empty_history_body">Try clearing your search or switching filter chips, or add a payment SMS manually.</string>
+    <string name="sms_inbox_perm_title">Allow SMS access to view inbox</string>
+    <string name="sms_inbox_perm_body">Grant READ_SMS permission to browse all SIM card messages directly inside OBS just like your phone\'s Messages app.</string>
+    <string name="sms_inbox_loading">Reading SIM card messages…</string>
+    <string name="sms_inbox_empty_title">No SIM messages found</string>
+    <string name="sms_inbox_empty_body">Incoming and sent SIM card messages on this phone will appear here grouped by sender.</string>
+    <string name="sms_inbox_subtitle">Showing latest %1$d SIM SMS grouped like Messages</string>
+    <string name="sms_thread_readonly_note">SIM card SMS reader (read-only view)</string>
     <string name="detail_title">Payment SMS Details</string>
     <string name="detail_raw_sms">Full SMS Message</string>
     <string name="detail_provider">Provider</string>
@@ -139,6 +152,8 @@
     <string name="settings_rocket_reader">Rocket SIM SMS Reader</string>
     <string name="settings_other_reader">All SMS (incl. Other SMS)</string>
     <string name="settings_auto_forward">Auto-Forward</string>
+    <string name="settings_auto_sync_used">Auto-Sync Used Status</string>
+    <string name="settings_auto_sync_used_sub">Checks website every 15s and marks claimed TrxIDs automatically</string>
     <string name="settings_test_ping">Test Ping</string>
     <string name="settings_save_changes">Save API Config</string>
     <string name="settings_actions">Actions &amp; Demo Tools</string>
@@ -146,6 +161,7 @@
     <string name="settings_duplicate_lock">Duplicate TrxID Lock</string>
     <string name="settings_duplicate_lock_sub">Blocks duplicate incoming TrxIDs from double-counting</string>
     <string name="settings_retry_failed">Retry Failed Sync</string>
+    <string name="settings_sync_used_now">Sync Used Status from Website</string>
     <string name="settings_sync_inbox">Scan SIM Inbox</string>
     <string name="settings_sample_injector">Demo / Sample SMS Injector</string>
     <string name="settings_export_json">Export Logs (JSON)</string>
@@ -157,10 +173,21 @@
     <string name="settings_theme_sub">Changes full app UI &amp; animation — keeps your app icon unchanged</string>
     <string name="settings_custom_studio_title">Custom Multi-Color Studio</string>
     <string name="settings_custom_studio_sub">Mix 1, 2, 3, or up to 8 colors across the entire app</string>
-    <string name="settings_bg_anim_label">Background Animation</string>
-    <string name="settings_bg_anim_sub">Auto matches each theme (Green = Matrix rain) — or pick any style</string>
-    <string name="settings_logo_label">App Icon &amp; Logo (9 Designs)</string>
-    <string name="settings_logo_sub">Independent from theme — only changes when you pick one here</string>
+    <string name="settings_bg_anim_label">Background &amp; Motion</string>
+    <string name="settings_bg_anim_sub">Pick a built-in animation or upload your own photo, GIF, or video</string>
+    <string name="settings_custom_bg_title">Custom Photo / GIF / Video</string>
+    <string name="settings_custom_bg_sub">Plays animated GIFs &amp; muted looping videos behind the app</string>
+    <string name="action_upload_photo_gif">Photo / GIF</string>
+    <string name="action_upload_video">Upload Video</string>
+    <string name="settings_bg_dim_label">Background Overlay Dim</string>
+    <string name="settings_logo_label">App Icon &amp; Logo</string>
+    <string name="settings_logo_sub">Upload your own photo logo or switch between 9 built-in launcher icons</string>
+    <string name="settings_custom_logo_title">Custom Logo Photo</string>
+    <string name="settings_custom_logo_sub">Updates OBS logo inside the app &amp; lets you pin a photo icon to Home Screen</string>
+    <string name="action_upload_logo">Upload Photo</string>
+    <string name="action_change_logo">Change Photo</string>
+    <string name="action_pin_home_icon">Pin to Home</string>
+    <string name="action_reset">Reset</string>
     <string name="studio_title">Custom Color Studio</string>
     <string name="studio_subtitle">Combine 1 to 8 colors into a live flowing theme</string>
     <string name="studio_dark_base">Dark Surface</string>

@@ -31,6 +31,7 @@ import androidx.compose.material.icons.rounded.CheckCircleOutline
 import androidx.compose.material.icons.rounded.HourglassTop
 import androidx.compose.material.icons.rounded.MarkEmailRead
 import androidx.compose.material.icons.rounded.Sync
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -78,6 +79,7 @@ fun HomeScreen(
     onToggleWeekDay: (Int) -> Unit,
     onOpenRecordDetail: (Long) -> Unit,
     onRetryFailed: () -> Unit,
+    onSyncUsedStatus: () -> Unit,
     onInjectSample: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -319,30 +321,70 @@ fun HomeScreen(
                         )
                     }
                 }
-                if (state.unsentQueueCount > 0) {
-                    Surface(
-                        onClick = onRetryFailed,
-                        shape = RoundedCornerShape(16.dp),
-                        color = obs.dangerBg,
-                        border = BorderStroke(0.8.dp, obs.dangerCoral.copy(alpha = 0.55f)),
-                        modifier = Modifier.testTag("home_retry_queue_chip")
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (state.config.isConfigured && state.config.isOnline && state.recentUnusedPayments.isNotEmpty()) {
+                        Surface(
+                            onClick = { if (!state.isSyncingClaims) onSyncUsedStatus() },
+                            shape = RoundedCornerShape(16.dp),
+                            color = obs.cyanBg,
+                            border = BorderStroke(0.8.dp, obs.cyanGlow.copy(alpha = 0.5f)),
+                            modifier = Modifier.testTag("home_sync_used_chip")
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Sync,
-                                contentDescription = null,
-                                tint = obs.dangerCoral,
-                                modifier = Modifier.size(13.dp)
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(
-                                text = "${state.unsentQueueCount} queued",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = obs.dangerCoral
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                            ) {
+                                if (state.isSyncingClaims) {
+                                    CircularProgressIndicator(
+                                        strokeWidth = 1.6.dp,
+                                        color = obs.cyanGlow,
+                                        modifier = Modifier.size(11.dp)
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Sync,
+                                        contentDescription = stringResource(R.string.cd_sync_used_status),
+                                        tint = obs.cyanGlow,
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = if (state.isSyncingClaims) "Checking…" else stringResource(R.string.action_sync_used_short),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = obs.cyanGlow
+                                )
+                            }
+                        }
+                    }
+                    if (state.unsentQueueCount > 0) {
+                        Surface(
+                            onClick = onRetryFailed,
+                            shape = RoundedCornerShape(16.dp),
+                            color = obs.dangerBg,
+                            border = BorderStroke(0.8.dp, obs.dangerCoral.copy(alpha = 0.55f)),
+                            modifier = Modifier.testTag("home_retry_queue_chip")
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Sync,
+                                    contentDescription = null,
+                                    tint = obs.dangerCoral,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = "${state.unsentQueueCount} queued",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = obs.dangerCoral
+                                )
+                            }
                         }
                     }
                 }

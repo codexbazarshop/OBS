@@ -16,6 +16,7 @@ import androidx.compose.ui.unit.dp
 import com.example.data.model.AppIconVariant
 import com.example.data.model.AppThemeColor
 import com.example.data.model.BackgroundAnimStyle
+import com.example.data.model.CustomBgMediaType
 import com.example.data.model.GatewayConfig
 
 @Immutable
@@ -25,6 +26,10 @@ data class ObsExtendedColors(
     val useCustomColors: Boolean = false,
     val isLightTheme: Boolean = false,
     val resolvedAnimStyle: BackgroundAnimStyle = BackgroundAnimStyle.NETWORK_MESH,
+    val customLogoPath: String = "",
+    val customBgPath: String = "",
+    val customBgType: CustomBgMediaType = CustomBgMediaType.NONE,
+    val customBgDim: Float = 0.56f,
     // Multi-color accent gradient stops (1..8 colors)
     val accentStops: List<Color> = listOf(ObsGradientBlue, ObsGradientCyan),
     // Backdrop & animated network
@@ -381,7 +386,12 @@ fun ObsTheme(
     config: GatewayConfig = GatewayConfig(),
     content: @Composable () -> Unit
 ) {
-    val obs = extendedColorsFor(config)
+    val obs = extendedColorsFor(config).copy(
+        customLogoPath = config.customLogoPath,
+        customBgPath = config.customBgPath,
+        customBgType = config.customBgType,
+        customBgDim = config.customBgDim
+    )
     val colorScheme = if (obs.isLightTheme) {
         lightColorScheme(
             primary = obs.cyanGlow,

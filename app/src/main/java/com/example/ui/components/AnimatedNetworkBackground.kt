@@ -29,8 +29,10 @@ import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import com.example.data.model.AppThemeColor
 import com.example.data.model.BackgroundAnimStyle
+import com.example.data.model.CustomBgMediaType
 import com.example.ui.theme.LocalObsColors
 import com.example.ui.theme.ObsExtendedColors
+import java.io.File
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.floor
@@ -147,6 +149,12 @@ fun AnimatedNetworkBackground(
         }
     }
 
+    val hasCustomBg = remember(obs.customBgType, obs.customBgPath) {
+        obs.customBgType != CustomBgMediaType.NONE &&
+            obs.customBgPath.isNotBlank() &&
+            File(obs.customBgPath).exists()
+    }
+
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -156,21 +164,31 @@ fun AnimatedNetworkBackground(
                 )
             )
     ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            if (size.width <= 0f || size.height <= 0f) return@Canvas
-            when (obs.resolvedAnimStyle) {
-                BackgroundAnimStyle.AUTO,
-                BackgroundAnimStyle.NETWORK_MESH -> drawNetworkMesh(obs, nodes, phase, pulse)
-                BackgroundAnimStyle.WAVE_RIBBONS -> drawSilkWaveRibbons(obs, phase, pulse)
-                BackgroundAnimStyle.ORBIT_STARS -> drawOrbitStars(obs, nodes, phase, pulse)
-                BackgroundAnimStyle.RADAR_PULSE -> drawRadarPulseGrid(obs, progress, phase)
-                BackgroundAnimStyle.MATRIX_HEX -> drawMatrixRain(
-                    obs = obs,
-                    cycle = matrixCycle,
-                    trailPaint = matrixTrailPaint,
-                    headPaint = matrixHeadPaint
-                )
-                BackgroundAnimStyle.PRISM_AURORA -> drawPrismAurora(obs, nodes, phase, pulse)
+        if (hasCustomBg) {
+            CustomMediaBackgroundLayer(
+                path = obs.customBgPath,
+                type = obs.customBgType,
+                dimAlpha = obs.customBgDim,
+                obs = obs,
+                modifier = Modifier.fillMaxSize()
+            )
+        } else {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                if (size.width <= 0f || size.height <= 0f) return@Canvas
+                when (obs.resolvedAnimStyle) {
+                    BackgroundAnimStyle.AUTO,
+                    BackgroundAnimStyle.NETWORK_MESH -> drawNetworkMesh(obs, nodes, phase, pulse)
+                    BackgroundAnimStyle.WAVE_RIBBONS -> drawSilkWaveRibbons(obs, phase, pulse)
+                    BackgroundAnimStyle.ORBIT_STARS -> drawOrbitStars(obs, nodes, phase, pulse)
+                    BackgroundAnimStyle.RADAR_PULSE -> drawRadarPulseGrid(obs, progress, phase)
+                    BackgroundAnimStyle.MATRIX_HEX -> drawMatrixRain(
+                        obs = obs,
+                        cycle = matrixCycle,
+                        trailPaint = matrixTrailPaint,
+                        headPaint = matrixHeadPaint
+                    )
+                    BackgroundAnimStyle.PRISM_AURORA -> drawPrismAurora(obs, nodes, phase, pulse)
+                }
             }
         }
 

@@ -15,6 +15,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -107,6 +108,7 @@ import com.example.ui.theme.LocalObsColors
 import com.example.ui.theme.ObsTheme
 import com.example.ui.viewmodel.ObsUiState
 import com.example.ui.viewmodel.ObsViewModel
+import com.example.util.CustomMediaManager
 import com.example.util.LauncherIconManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -222,6 +224,7 @@ private fun ObsRootApp(
 
     var activeTab by rememberSaveable { mutableStateOf(MainTab.HOME) }
     var showManualSmsSheet by rememberSaveable { mutableStateOf(false) }
+    var isProcessingMedia by remember { mutableStateOf(false) }
 
     val smsPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
@@ -266,13 +269,64 @@ private fun ObsRootApp(
         }
     }
 
+    // Zero-permission Android Photo Picker launchers (Play Policy compliant!)
+    val pickCustomLogoLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri: Uri? ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        coroutineScope.launch {
+            isProcessingMedia = true
+            val res = CustomMediaManager.saveCustomLogo(context, uri)
+            isProcessingMedia = false
+            if (res.success) {
+                viewModel.applyCustomLogoPath(res.path)
+            }
+            viewModel.emitMessage(res.message)
+        }
+    }
+
+    val pickCustomBgImageGifLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri: Uri? ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        coroutineScope.launch {
+            isProcessingMedia = true
+            val res = CustomMediaManager.saveCustomBackground(context, uri, preferVideo = false)
+            isProcessingMedia = false
+            if (res.success) {
+                viewModel.applyCustomBackgroundMedia(res.path, res.type)
+            }
+            viewModel.emitMessage(res.message)
+        }
+    }
+
+    val pickCustomBgVideoLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri: Uri? ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        coroutineScope.launch {
+            isProcessingMedia = true
+            val res = CustomMediaManager.saveCustomBackground(context, uri, preferVideo = true)
+            isProcessingMedia = false
+            if (res.success) {
+                viewModel.applyCustomBackgroundMedia(res.path, res.type)
+            }
+            viewModel.emitMessage(res.message)
+        }
+    }
+
     // Re-check permissions, battery optimization, & midnight clock whenever returning from system settings
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
-                hasSmsPermission = checkSmsPermissions(context)
+                val granted = checkSmsPermissions(context)
+                hasSmsPermission = granted
                 isBatteryUnrestricted = checkBatteryUnrestricted(context)
                 viewModel.refreshDayClock()
+                viewModel.syncUsedStatusNow(silent = true)
+                if (granted && viewModel.uiState.value.hasLoadedDeviceSms) {
+                    viewModel.refreshDeviceSmsInbox()
+                }
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -305,11 +359,57 @@ private fun ObsRootApp(
 
     val handleIconSelected: (AppIconVariant) -> Unit = { icon ->
         viewModel.selectIconColor(icon)
+        coroutineScope.launch { CustomMediaManager.clearCustomLogo(context) }
         val iconChanged = LauncherIconManager.applyLauncherIcon(context, icon)
         viewModel.emitMessage(
             if (iconChanged) "${icon.label} (${icon.logoTitle}) app icon applied"
             else "${icon.label} (${icon.logoTitle}) in-app logo updated"
         )
+    }
+
+    val handleSelectBackgroundAnim: (BackgroundAnimStyle) -> Unit = { style ->
+        coroutineScope.launch { CustomMediaManager.clearCustomBackground(context) }
+        viewModel.selectBackgroundAnim(style)
+    }
+
+    val handleUploadCustomLogo: () -> Unit = {
+        pickCustomLogoLauncher.launch(
+            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+        )
+    }
+
+    val handlePinCustomLogo: () -> Unit = {
+        val pinned = CustomMediaManager.pinCustomLogoShortcut(
+            context = context,
+            logoPath = state.config.customLogoPath,
+            label = "OBS"
+        )
+        viewModel.emitMessage(
+            if (pinned) "Shortcut request sent — confirm on your Home Screen"
+            else "Your phone launcher doesn't support pinned photo shortcuts"
+        )
+    }
+
+    val handleClearCustomLogo: () -> Unit = {
+        coroutineScope.launch { CustomMediaManager.clearCustomLogo(context) }
+        viewModel.clearCustomLogo()
+    }
+
+    val handleUploadCustomBgImageGif: () -> Unit = {
+        pickCustomBgImageGifLauncher.launch(
+            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+        )
+    }
+
+    val handleUploadCustomBgVideo: () -> Unit = {
+        pickCustomBgVideoLauncher.launch(
+            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
+        )
+    }
+
+    val handleClearCustomBg: () -> Unit = {
+        coroutineScope.launch { CustomMediaManager.clearCustomBackground(context) }
+        viewModel.clearCustomBackgroundMedia()
     }
 
     val handleCustomPalette: (Boolean, Boolean, List<Long>) -> Unit = { enabled, isLightBase, colorsHex ->
@@ -445,7 +545,14 @@ private fun ObsRootApp(
                                         onSelectThemeColor = handleThemeSelected,
                                         onSelectIconColor = handleIconSelected,
                                         onUpdateCustomPalette = handleCustomPalette,
-                                        onSelectBackgroundAnim = viewModel::selectBackgroundAnim,
+                                        onSelectBackgroundAnim = handleSelectBackgroundAnim,
+                                        isProcessingMedia = isProcessingMedia,
+                                        onUploadCustomLogo = handleUploadCustomLogo,
+                                        onPinCustomLogoShortcut = handlePinCustomLogo,
+                                        onClearCustomLogo = handleClearCustomLogo,
+                                        onUploadCustomBgImageGif = handleUploadCustomBgImageGif,
+                                        onUploadCustomBgVideo = handleUploadCustomBgVideo,
+                                        onClearCustomBg = handleClearCustomBg,
                                         onOpenManualSms = { showManualSmsSheet = true },
                                         onRequestSmsPermission = {
                                             if (isPermanentlyDenied) openAppInfoSettings(context)
@@ -486,7 +593,14 @@ private fun ObsRootApp(
                                     onSelectThemeColor = handleThemeSelected,
                                     onSelectIconColor = handleIconSelected,
                                     onUpdateCustomPalette = handleCustomPalette,
-                                    onSelectBackgroundAnim = viewModel::selectBackgroundAnim,
+                                    onSelectBackgroundAnim = handleSelectBackgroundAnim,
+                                    isProcessingMedia = isProcessingMedia,
+                                    onUploadCustomLogo = handleUploadCustomLogo,
+                                    onPinCustomLogoShortcut = handlePinCustomLogo,
+                                    onClearCustomLogo = handleClearCustomLogo,
+                                    onUploadCustomBgImageGif = handleUploadCustomBgImageGif,
+                                    onUploadCustomBgVideo = handleUploadCustomBgVideo,
+                                    onClearCustomBg = handleClearCustomBg,
                                     onOpenManualSms = { showManualSmsSheet = true },
                                     onRequestSmsPermission = {
                                         if (isPermanentlyDenied) openAppInfoSettings(context)
@@ -555,6 +669,13 @@ private fun MainTabContent(
     onSelectIconColor: (AppIconVariant) -> Unit,
     onUpdateCustomPalette: (Boolean, Boolean, List<Long>) -> Unit,
     onSelectBackgroundAnim: (BackgroundAnimStyle) -> Unit,
+    isProcessingMedia: Boolean,
+    onUploadCustomLogo: () -> Unit,
+    onPinCustomLogoShortcut: () -> Unit,
+    onClearCustomLogo: () -> Unit,
+    onUploadCustomBgImageGif: () -> Unit,
+    onUploadCustomBgVideo: () -> Unit,
+    onClearCustomBg: () -> Unit,
     onOpenManualSms: () -> Unit,
     onRequestSmsPermission: () -> Unit,
     onExportJson: () -> Unit,
@@ -570,6 +691,7 @@ private fun MainTabContent(
             onToggleWeekDay = viewModel::toggleWeekDay,
             onOpenRecordDetail = viewModel::openDetail,
             onRetryFailed = viewModel::retryFailedQueue,
+            onSyncUsedStatus = { viewModel.syncUsedStatusNow(silent = false) },
             onInjectSample = { viewModel.injectSampleSms(null) },
             modifier = modifier
         )
@@ -579,6 +701,11 @@ private fun MainTabContent(
             hasSmsPermission = hasSmsPermission,
             onQueryChange = viewModel::setHistoryQuery,
             onFilterChange = viewModel::setHistoryFilter,
+            onSelectSmsBoxFilter = viewModel::selectSmsBoxFilter,
+            onRefreshDeviceSms = viewModel::refreshDeviceSmsInbox,
+            onRequestSmsPermission = onRequestSmsPermission,
+            onImportDeviceSms = viewModel::importDeviceSmsMessage,
+            onCopiedMessage = viewModel::emitMessage,
             onAddManualSms = onOpenManualSms,
             onScanSimInbox = viewModel::scanSimInbox,
             onOpenRecordDetail = viewModel::openDetail,
@@ -605,14 +732,24 @@ private fun MainTabContent(
             onSelectIconColor = onSelectIconColor,
             onUpdateCustomPalette = onUpdateCustomPalette,
             onSelectBackgroundAnim = onSelectBackgroundAnim,
+            isProcessingMedia = isProcessingMedia,
+            onUploadCustomLogo = onUploadCustomLogo,
+            onPinCustomLogoShortcut = onPinCustomLogoShortcut,
+            onClearCustomLogo = onClearCustomLogo,
+            onUploadCustomBgImageGif = onUploadCustomBgImageGif,
+            onUploadCustomBgVideo = onUploadCustomBgVideo,
+            onChangeCustomBgDim = viewModel::setCustomBgDim,
+            onClearCustomBg = onClearCustomBg,
             onToggleBkash = { viewModel.setProviderEnabled(bkash = it) },
             onToggleNagad = { viewModel.setProviderEnabled(nagad = it) },
             onToggleRocket = { viewModel.setProviderEnabled(rocket = it) },
             onToggleAllSms = { viewModel.setProviderEnabled(allSms = it) },
             onToggleAutoForward = viewModel::setAutoForward,
+            onToggleAutoSyncUsed = viewModel::setAutoSyncUsedStatus,
             onSelectSimSlot = viewModel::setSimSlot,
             onToggleDuplicateLock = viewModel::setDuplicateTrxLock,
             onRetryFailedSync = viewModel::retryFailedQueue,
+            onSyncUsedStatus = { viewModel.syncUsedStatusNow(silent = false) },
             onScanSimInbox = viewModel::scanSimInbox,
             onRequestSmsPermission = onRequestSmsPermission,
             onInjectSampleSms = viewModel::injectSampleSms,

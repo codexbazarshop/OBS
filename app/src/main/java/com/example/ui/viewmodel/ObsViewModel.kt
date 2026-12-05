@@ -7,10 +7,14 @@ import com.example.data.local.PaymentSmsEntity
 import com.example.data.model.AppIconVariant
 import com.example.data.model.AppThemeColor
 import com.example.data.model.BackgroundAnimStyle
+import com.example.data.model.CustomBgMediaType
+import com.example.data.model.DeviceSmsMessage
+import com.example.data.model.DeviceSmsThread
 import com.example.data.model.GatewayConfig
 import com.example.data.model.HistoryFilter
 import com.example.data.model.PaymentProvider
 import com.example.data.model.SimSlot
+import com.example.data.model.SmsBoxFilter
 import com.example.data.model.SmsSource
 import com.example.data.model.SyncStatus
 import com.example.data.model.TimeFilter
@@ -59,6 +63,14 @@ data class ObsUiState(
     val historyQuery: String = "",
     val historyFilter: HistoryFilter = HistoryFilter.ALL,
     val historyFilteredPayments: List<PaymentSmsEntity> = emptyList(),
+    // Native SIM SMS Inbox (History -> SMS tab)
+    val allDeviceSmsThreads: List<DeviceSmsThread> = emptyList(),
+    val filteredDeviceSmsThreads: List<DeviceSmsThread> = emptyList(),
+    val totalDeviceSmsCount: Int = 0,
+    val hasDualSimSms: Boolean = false,
+    val smsBoxFilter: SmsBoxFilter = SmsBoxFilter.ALL,
+    val isLoadingDeviceSms: Boolean = false,
+    val hasLoadedDeviceSms: Boolean = false,
     // Verify controls
     val verifyOutcome: VerifyTrxOutcome? = null,
     val recentUnusedPayments: List<PaymentSmsEntity> = emptyList(),
@@ -67,7 +79,24 @@ data class ObsUiState(
     val lastPingResult: WebhookResult? = null,
     val isRetryingSync: Boolean = false,
     val isScanningInbox: Boolean = false,
+    val isSyncingClaims: Boolean = false,
+    val lastClaimSyncAt: Long? = null,
     val selectedDetailRecord: PaymentSmsEntity? = null
+)
+
+/**
+ * Payment-only predicate so History -> "All" shows strictly real money transactions
+ * (bKash, Nagad, Rocket, or positive-amount bank/other payment SMS), while History -> "SMS"
+ * displays every SIM card message on the phone like a native Messages app.
+ */
+fun PaymentSmsEntity.isMoneyPaymentRecord(): Boolean =
+    amount > 0.0 || provider == PaymentProvider.BKASH || provider == PaymentProvider.NAGAD || provider == PaymentProvider.ROCKET
+
+private data class DeviceSmsState(
+    val threads: List<DeviceSmsThread> = emptyList(),
+    val boxFilter: SmsBoxFilter = SmsBoxFilter.ALL,
+    val isLoading: Boolean = false,
+    val hasLoaded: Boolean = false
 )
 
 private data class FilterInputs(
@@ -85,6 +114,8 @@ private data class AsyncInputs(
     val pingResult: WebhookResult?,
     val isRetrying: Boolean,
     val isScanning: Boolean,
+    val isSyncingClaims: Boolean,
+    val lastClaimSyncAt: Long?,
     val detailId: Long?
 )
 
@@ -106,7 +137,10 @@ class ObsViewModel(
     private val lastPingResult = MutableStateFlow<WebhookResult?>(null)
     private val isRetryingSync = MutableStateFlow(false)
     private val isScanningInbox = MutableStateFlow(false)
+    private val isSyncingClaims = MutableStateFlow(false)
+    private val lastClaimSyncAt = MutableStateFlow<Long?>(null)
     private val selectedDetailId = MutableStateFlow<Long?>(null)
+    private val deviceSmsState = MutableStateFlow(DeviceSmsState())
 
     private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 12)
     val messages: SharedFlow<String> = _messages.asSharedFlow()
@@ -130,7 +164,11 @@ class ObsViewModel(
         isRetryingSync,
         isScanningInbox
     ) { vo, testing, ping, retrying, scanning ->
-        AsyncInputs(vo, testing, ping, retrying, scanning, null)
+        AsyncInputs(vo, testing, ping, retrying, scanning, false, null, null)
+    }.combine(isSyncingClaims) { inputs, syncingClaims ->
+        inputs.copy(isSyncingClaims = syncingClaims)
+    }.combine(lastClaimSyncAt) { inputs, lastAt ->
+        inputs.copy(lastClaimSyncAt = lastAt)
     }.combine(selectedDetailId) { inputs, detailId ->
         inputs.copy(detailId = detailId)
     }
@@ -208,7 +246,26 @@ class ObsViewModel(
             lastPingResult = async.pingResult,
             isRetryingSync = async.isRetrying,
             isScanningInbox = async.isScanning,
+            isSyncingClaims = async.isSyncingClaims,
+            lastClaimSyncAt = async.lastClaimSyncAt,
             selectedDetailRecord = detailRecord
+        )
+    }.combine(deviceSmsState) { state, sms ->
+        val filteredThreads = filterDeviceSmsThreads(
+            threads = sms.threads,
+            query = state.historyQuery,
+            boxFilter = sms.boxFilter
+        )
+        val totalMsgs = sms.threads.sumOf { it.totalCount }
+        val dualSim = sms.threads.flatMap { it.simLabels }.toSet().size >= 2
+        state.copy(
+            allDeviceSmsThreads = sms.threads,
+            filteredDeviceSmsThreads = filteredThreads,
+            totalDeviceSmsCount = totalMsgs,
+            hasDualSimSms = dualSim,
+            smsBoxFilter = sms.boxFilter,
+            isLoadingDeviceSms = sms.isLoading,
+            hasLoadedDeviceSms = sms.hasLoaded
         )
     }.stateIn(
         scope = viewModelScope,
@@ -222,6 +279,7 @@ class ObsViewModel(
 
     init {
         startMidnightResetWatcher()
+        startClaimStatusSyncWatcher()
     }
 
     private fun startMidnightResetWatcher() {
@@ -231,6 +289,30 @@ class ObsViewModel(
                 delay(waitMs + 250L)
                 currentDayKey.value = FormatUtils.currentDayKey()
                 selectedWeekDayIndex.value = null
+            }
+        }
+    }
+
+    /**
+     * Low-battery automatic two-way status sync: every 15 seconds while the app is open,
+     * checks the connected website webhook (`event = "sync_status"`) ONLY when gateway is
+     * configured, online, Auto-Sync is ON, and there are unclaimed payments locally.
+     */
+    private fun startClaimStatusSyncWatcher() {
+        viewModelScope.launch {
+            delay(2_500L)
+            while (isActive) {
+                val cfg = repository.getConfigSnapshot()
+                if (cfg.isConfigured && cfg.isOnline && cfg.autoSyncUsedStatus && !isSyncingClaims.value) {
+                    val outcome = runCatching { repository.syncClaimedStatusFromServer() }.getOrNull()
+                    if (outcome != null && outcome.attempted && outcome.supported) {
+                        lastClaimSyncAt.value = System.currentTimeMillis()
+                        if (outcome.newlyClaimedCount > 0) {
+                            emitMessage(outcome.message)
+                        }
+                    }
+                }
+                delay(15_000L)
             }
         }
     }
@@ -258,6 +340,7 @@ class ObsViewModel(
     fun selectIconColor(icon: AppIconVariant) {
         viewModelScope.launch {
             repository.setIconColor(icon)
+            repository.setCustomLogoPath("")
         }
     }
 
@@ -270,7 +353,80 @@ class ObsViewModel(
     fun selectBackgroundAnim(style: BackgroundAnimStyle) {
         viewModelScope.launch {
             repository.setBackgroundAnim(style)
+            repository.setCustomBackgroundMedia("", CustomBgMediaType.NONE)
             emitMessage("Background animation: ${style.label}")
+        }
+    }
+
+    fun applyCustomLogoPath(path: String) {
+        viewModelScope.launch {
+            repository.setCustomLogoPath(path)
+        }
+    }
+
+    fun clearCustomLogo() {
+        viewModelScope.launch {
+            repository.setCustomLogoPath("")
+            emitMessage("Restored built-in OBS logo")
+        }
+    }
+
+    fun applyCustomBackgroundMedia(path: String, type: CustomBgMediaType) {
+        viewModelScope.launch {
+            repository.setCustomBackgroundMedia(path, type)
+        }
+    }
+
+    fun clearCustomBackgroundMedia() {
+        viewModelScope.launch {
+            repository.setCustomBackgroundMedia("", CustomBgMediaType.NONE)
+            emitMessage("Restored built-in background animation")
+        }
+    }
+
+    fun setCustomBgDim(dim: Float) {
+        viewModelScope.launch {
+            repository.setCustomBgDim(dim)
+        }
+    }
+
+    fun selectSmsBoxFilter(filter: SmsBoxFilter) {
+        deviceSmsState.value = deviceSmsState.value.copy(boxFilter = filter)
+    }
+
+    fun refreshDeviceSmsInbox() {
+        if (deviceSmsState.value.isLoading) return
+        viewModelScope.launch {
+            deviceSmsState.value = deviceSmsState.value.copy(isLoading = true)
+            val threads = runCatching { repository.loadDeviceSmsThreads(maxMessages = 600) }
+                .getOrDefault(emptyList())
+            deviceSmsState.value = deviceSmsState.value.copy(
+                threads = threads,
+                isLoading = false,
+                hasLoaded = true
+            )
+        }
+    }
+
+    fun importDeviceSmsMessage(msg: DeviceSmsMessage) {
+        viewModelScope.launch {
+            val cfg = repository.getConfigSnapshot()
+            when (
+                val res = repository.importDeviceSmsMessage(
+                    sender = msg.address,
+                    rawBody = msg.body,
+                    timestamp = msg.dateMillis,
+                    simLabel = msg.simLabel,
+                    forwardNow = cfg.isOnline && cfg.autoForward
+                )
+            ) {
+                is SaveSmsOutcome.Saved ->
+                    emitMessage("Imported ${res.entity.provider.displayName} ${FormatUtils.formatTakaCompact(res.entity.amount)} (${res.entity.trxId})")
+                is SaveSmsOutcome.DuplicateBlocked ->
+                    emitMessage("Already in History (${res.trxId})")
+                is SaveSmsOutcome.Ignored ->
+                    emitMessage(res.reason)
+            }
         }
     }
 
@@ -340,6 +496,9 @@ class ObsViewModel(
                         emitMessage("Synced ${summary.succeeded}/${summary.attempted} queued SMS")
                     }
                 }
+                if (cfg.autoSyncUsedStatus) {
+                    syncUsedStatusNow(silent = true)
+                }
             } else {
                 emitMessage("Gateway paused — incoming SMS queued offline")
             }
@@ -348,6 +507,41 @@ class ObsViewModel(
 
     fun setAutoForward(enabled: Boolean) {
         viewModelScope.launch { repository.setAutoForward(enabled) }
+    }
+
+    fun setAutoSyncUsedStatus(enabled: Boolean) {
+        viewModelScope.launch {
+            repository.setAutoSyncUsedStatus(enabled)
+            emitMessage(
+                if (enabled) "Auto-Sync Used Status ON (every 15s)"
+                else "Auto-Sync Used Status OFF"
+            )
+            if (enabled) {
+                syncUsedStatusNow(silent = true)
+            }
+        }
+    }
+
+    fun syncUsedStatusNow(silent: Boolean = false) {
+        if (isSyncingClaims.value) return
+        viewModelScope.launch {
+            val cfg = repository.getConfigSnapshot()
+            if (silent && (!cfg.isConfigured || !cfg.isOnline || !cfg.autoSyncUsedStatus)) return@launch
+            isSyncingClaims.value = true
+            try {
+                val outcome = repository.syncClaimedStatusFromServer()
+                if (outcome.attempted && outcome.supported) {
+                    lastClaimSyncAt.value = System.currentTimeMillis()
+                }
+                if (!silent) {
+                    emitMessage(outcome.message.ifBlank { "Status check complete" })
+                } else if (outcome.newlyClaimedCount > 0) {
+                    emitMessage(outcome.message)
+                }
+            } finally {
+                isSyncingClaims.value = false
+            }
+        }
     }
 
     fun setDuplicateTrxLock(enabled: Boolean) {
@@ -611,11 +805,16 @@ class ObsViewModel(
         query: String,
         filter: HistoryFilter
     ): List<PaymentSmsEntity> {
+        val moneyOnly = payments.filter { it.isMoneyPaymentRecord() }
         val byChip = when (filter) {
-            HistoryFilter.ALL -> payments
-            HistoryFilter.SIM_SMS -> payments.filter { it.source == SmsSource.SIM_SMS }
-            HistoryFilter.UNUSED -> payments.filter { !it.isUsed }
-            HistoryFilter.USED -> payments.filter { it.isUsed }
+            HistoryFilter.ALL -> moneyOnly
+            HistoryFilter.SMS -> emptyList()
+            HistoryFilter.BKASH -> moneyOnly.filter { it.provider == PaymentProvider.BKASH && it.amount > 0.0 }
+            HistoryFilter.NAGAD -> moneyOnly.filter { it.provider == PaymentProvider.NAGAD && it.amount > 0.0 }
+            HistoryFilter.ROCKET -> moneyOnly.filter { it.provider == PaymentProvider.ROCKET && it.amount > 0.0 }
+            HistoryFilter.UNUSED -> moneyOnly.filter { !it.isUsed }
+            HistoryFilter.USED -> moneyOnly.filter { it.isUsed }
+            HistoryFilter.SIM_SMS -> moneyOnly.filter { it.source == SmsSource.SIM_SMS }
         }
         val q = query.trim().lowercase()
         if (q.isEmpty()) return byChip
@@ -626,6 +825,27 @@ class ObsViewModel(
                 item.amount.toString().contains(q) ||
                 FormatUtils.formatTaka(item.amount).lowercase().contains(q) ||
                 item.rawSms.lowercase().contains(q)
+        }
+    }
+
+    private fun filterDeviceSmsThreads(
+        threads: List<DeviceSmsThread>,
+        query: String,
+        boxFilter: SmsBoxFilter
+    ): List<DeviceSmsThread> {
+        val byBox = when (boxFilter) {
+            SmsBoxFilter.ALL -> threads
+            SmsBoxFilter.INBOX -> threads.filter { t -> t.messages.any { !it.isOutgoing } }
+            SmsBoxFilter.SENT -> threads.filter { t -> t.messages.any { it.isOutgoing } }
+            SmsBoxFilter.SIM_1 -> threads.filter { "SIM 1" in it.simLabels }
+            SmsBoxFilter.SIM_2 -> threads.filter { "SIM 2" in it.simLabels }
+        }
+        val q = query.trim().lowercase()
+        if (q.isEmpty()) return byBox
+        return byBox.filter { t ->
+            t.address.lowercase().contains(q) ||
+                t.latestBody.lowercase().contains(q) ||
+                t.messages.any { it.body.lowercase().contains(q) }
         }
     }
 

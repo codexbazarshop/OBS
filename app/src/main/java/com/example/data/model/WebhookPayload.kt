@@ -23,6 +23,14 @@ data class WebhookPingPayload(
 )
 
 @JsonClass(generateAdapter = true)
+data class WebhookStatusSyncPayload(
+    val event: String = "sync_status",
+    val projectName: String,
+    val trxIds: List<String>,
+    val timestamp: Long
+)
+
+@JsonClass(generateAdapter = true)
 data class ExportLogItem(
     val id: Long,
     val provider: String,
